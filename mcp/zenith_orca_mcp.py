@@ -2,10 +2,12 @@
 
 The slicer listens on 127.0.0.1:13620 and applies every change on its own UI
 thread. This process only speaks MCP on stdin/stdout and forwards one JSON
-line per call.
+line per call. Each line carries the token that the running slicer wrote to a
+file only the current user can read.
 """
 
 import json
+import os
 import socket
 import sys
 import time
@@ -205,10 +207,23 @@ TOOLS = [
 ]
 
 
+def _token_path():
+    # ZenithMcpChannel.hpp resolves the same path. Keep both in sync.
+    if sys.platform == "win32":
+        return os.path.join(os.environ.get("APPDATA", ""), "OrcaSlicer", "zenith_mcp_token")
+    return os.path.join(os.path.expanduser("~"), ".zenith_orca_mcp_token")
+
+
 def ask_once(payload):
     try:
         with socket.create_connection((HOST, PORT), timeout=120) as sock:
-            sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+            # Read on every call: the token changes when OrcaSlicer restarts.
+            try:
+                with open(_token_path(), encoding="ascii") as file:
+                    token = file.read().strip()
+            except (OSError, UnicodeDecodeError) as exc:
+                return {"ok": False, "error": f"could not read the OrcaSlicer access token ({exc})"}
+            sock.sendall((json.dumps({**payload, "token": token}) + "\n").encode("utf-8"))
             data = b""
             while b"\n" not in data:
                 chunk = sock.recv(65536)

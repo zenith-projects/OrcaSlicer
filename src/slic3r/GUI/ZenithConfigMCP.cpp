@@ -1,21 +1,7 @@
 #include "slic3r/GUI/ZenithConfigMCP.hpp"
 
-#ifdef _WIN32
-#  ifndef WIN32_LEAN_AND_MEAN
-#    define WIN32_LEAN_AND_MEAN
-#  endif
-#  include <winsock2.h>
-#  include <ws2tcpip.h>
-using zenith_socket = SOCKET;
-static constexpr zenith_socket ZENITH_BAD_SOCKET = INVALID_SOCKET;
-#else
-#  include <arpa/inet.h>
-#  include <netinet/in.h>
-#  include <sys/socket.h>
-#  include <unistd.h>
-using zenith_socket = int;
-static constexpr zenith_socket ZENITH_BAD_SOCKET = -1;
-#endif
+// First, so winsock2.h comes before any header that pulls in windows.h.
+#include "slic3r/GUI/ZenithMcpChannel.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -1520,92 +1506,31 @@ struct Pending {
     bool                    done{false};
 };
 
-void serve(zenith_socket client)
+// Runs one authenticated request on the UI thread and waits for its answer.
+std::string run_on_ui(const std::string& line)
 {
-    std::string buffer;
-    char chunk[4096];
-    for (;;) {
-#ifdef _WIN32
-        const int got = ::recv(client, chunk, sizeof(chunk), 0);
-#else
-        const int got = static_cast<int>(::recv(client, chunk, sizeof(chunk), 0));
-#endif
-        if (got <= 0) break;
-        buffer.append(chunk, chunk + got);
-        for (size_t nl = buffer.find('\n'); nl != std::string::npos; nl = buffer.find('\n')) {
-            std::string line = buffer.substr(0, nl);
-            buffer.erase(0, nl + 1);
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            if (line.empty()) continue;
-            std::string response;
-            for (int attempt = 0; attempt < 8; ++attempt) {
-                wait_until_backup_idle();
-                auto pending = std::make_shared<Pending>();
-                pending->request = line;
-                wxGetApp().CallAfter([pending] {
-                    std::string body = handle_line(pending->request);
-                    std::lock_guard<std::mutex> lock(pending->mu);
-                    pending->response = std::move(body);
-                    pending->done = true;
-                    pending->cv.notify_one();
-                });
-                std::unique_lock<std::mutex> lock(pending->mu);
-                if (!pending->cv.wait_for(lock, std::chrono::seconds(90), [&] { return pending->done; })) {
-                    response = fail(nullptr, "the window did not answer").dump();
-                    break;
-                }
-                nlohmann::json parsed = nlohmann::json::parse(pending->response, nullptr, false);
-                if (parsed.is_object() && parsed.value("retry", false)) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-                    response = pending->response;
-                    continue;
-                }
-                response = std::move(pending->response);
-                break;
-            }
-            response.push_back('\n');
-#ifdef _WIN32
-            ::send(client, response.data(), static_cast<int>(response.size()), 0);
-#else
-            ::send(client, response.data(), response.size(), 0);
-#endif
-        }
+    std::string response;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        wait_until_backup_idle();
+        auto pending = std::make_shared<Pending>();
+        pending->request = line;
+        wxGetApp().CallAfter([pending] {
+            std::string body = handle_line(pending->request);
+            std::lock_guard<std::mutex> lock(pending->mu);
+            pending->response = std::move(body);
+            pending->done = true;
+            pending->cv.notify_one();
+        });
+        std::unique_lock<std::mutex> lock(pending->mu);
+        if (!pending->cv.wait_for(lock, std::chrono::seconds(90), [&] { return pending->done; }))
+            return fail(nullptr, "the window did not answer").dump();
+        response = pending->response;
+        nlohmann::json parsed = nlohmann::json::parse(response, nullptr, false);
+        if (!parsed.is_object() || !parsed.value("retry", false))
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
-#ifdef _WIN32
-    ::closesocket(client);
-#else
-    ::close(client);
-#endif
-}
-
-void listen_loop()
-{
-#ifdef _WIN32
-    WSADATA data{};
-    if (::WSAStartup(MAKEWORD(2, 2), &data) != 0) return;
-#endif
-    zenith_socket server = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (server == ZENITH_BAD_SOCKET) return;
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(kPort);
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    int yes = 1;
-    ::setsockopt(server, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<char*>(&yes), sizeof(yes));
-    if (::bind(server, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
-#ifdef _WIN32
-        ::closesocket(server);
-#else
-        ::close(server);
-#endif
-        return;
-    }
-    ::listen(server, 4);
-    for (;;) {
-        zenith_socket client = ::accept(server, nullptr, nullptr);
-        if (client == ZENITH_BAD_SOCKET) continue;
-        serve(client);
-    }
+    return response;
 }
 
 wxString usage_title(const std::string& action)
@@ -2110,7 +2035,7 @@ void start_zenith_config_mcp(wxFrame* main_frame)
     static std::once_flag once;
     std::call_once(once, [main_frame] {
         new ZenithMcpHud(main_frame);
-        std::thread(listen_loop).detach();
+        std::thread([] { ZenithMcp::listen_loop(kPort, ZenithMcp::token_path(), run_on_ui); }).detach();
     });
 }
 

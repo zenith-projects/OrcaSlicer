@@ -458,6 +458,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/Plater.hpp
     GUI/ZenithConfigMCP.cpp
     GUI/ZenithConfigMCP.hpp
+    GUI/ZenithMcpChannel.hpp
     GUI/PlateSettingsDialog.cpp
     GUI/PlateSettingsDialog.hpp
     GUI/PrebuildQueue.hpp
