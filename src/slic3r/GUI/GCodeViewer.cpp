@@ -113,6 +113,13 @@ namespace Slic3r { class PrintBase; }
 namespace Slic3r {
 namespace GUI {
 
+std::string format_print_cost(double cost)
+{
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.2f", cost);
+    return buf;
+}
+
 //BBS translation of EViewType
 //const std::string EViewType_Map[(int) GCodeViewer::EViewType::Count] = {
 //        _u8L("Line Type"),
@@ -3782,9 +3789,7 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
         ImGui::SameLine();
         imgui.text(_u8L("Total cost") + ":");
         ImGui::SameLine();
-        char buf[64];
-        ::sprintf(buf, "%.2f", total_cost_all_plates);
-        imgui.text(buf);
+        imgui.text(format_print_cost(total_cost_all_plates));
 
     }
     ImGui::End();
@@ -4981,8 +4986,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         ImGui::SameLine();
         imgui.text(_u8L("Cost") + ":");
         ImGui::SameLine();
-        ::sprintf(buf, "%.2f", ps.total_cost);
-        imgui.text(buf);
+        imgui.text(format_print_cost(ps.total_cost));
 
         ImGui::Dummy({window_padding, window_padding});
         ImGui::SameLine();
@@ -5128,8 +5132,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         ImGui::SameLine();
         imgui.text(_u8L("Cost")+":");
         ImGui::SameLine();
-        ::sprintf(buf, "%.2f", ps.total_cost);
-        imgui.text(buf);
+        imgui.text(format_print_cost(ps.total_cost));
 
         break;
     }
@@ -5588,8 +5591,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         ImGui::SameLine();
         imgui.text(cost_str + ":");
         ImGui::SameLine(max_len);
-        ::sprintf(buf, "%.2f", ps.total_cost);
-        imgui.text(buf);
+        imgui.text(format_print_cost(ps.total_cost));
     }
     //BBS: start gcode is mostly same with prepeare time
     if (time_mode.prepare_time != 0.0f) {

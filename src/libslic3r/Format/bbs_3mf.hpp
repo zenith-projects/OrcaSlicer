@@ -287,6 +287,12 @@ extern void remove_backup(Model& model, bool removeAll);
 
 extern void set_backup_interval(long interval);
 
+// While held, a scheduled project backup waits instead of exporting the 3MF.
+// backup_export_busy() is true only during the export itself.
+extern void hold_backup(bool hold);
+extern bool backup_export_busy();
+extern void wait_until_backup_idle();
+
 extern void set_backup_callback(std::function<void(int)> callback);
 
 extern void run_backup_ui_tasks();

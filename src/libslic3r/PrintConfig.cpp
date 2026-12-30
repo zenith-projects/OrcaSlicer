@@ -3625,8 +3625,8 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionInts{ 100 });
 
     def = this->add("filament_cost", coFloats);
-    def->label = L("Price");
-    def->tooltip = L("Filament price, for statistical purposes only.");
+    def->label = L("Pre\xc3\xa7o do filamento");
+    def->tooltip = L("Pre\xc3\xa7o deste filamento por quilograma.");
     def->sidetext = L("money/kg");
     def->min = 0;
     def->mode = comAdvanced;
@@ -4603,11 +4603,27 @@ void PrintConfigDef::init_fff_params()
 
 
     def = this->add("time_cost", coFloat);
-    def->label = L("Time cost");
-    def->tooltip = L("The printer cost per hour.");
-    def->sidetext = L("money/h");
+    def->label = L("Outros custos por hora");
+    def->tooltip = L("Valor extra por hora de impress\xc3\xa3o, somado \xc3\xa0 energia e \xc3\xa0 manuten\xc3\xa7\xc3\xa3o.");
+    def->sidetext = L("por hora");
     def->min     = 0;
     def->mode    = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("energy_cost_per_hour", coFloat);
+    def->label = L("Custo de energia");
+    def->tooltip = L("Quanto a impressora gasta de energia por hora ligada.");
+    def->sidetext = L("por hora");
+    def->min = 0;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("maintenance_cost_per_hour", coFloat);
+    def->label = L("Custo de manuten\xc3\xa7\xc3\xa3o");
+    def->tooltip = L("Quanto reservar de manuten\xc3\xa7\xc3\xa3o da impressora por hora de impress\xc3\xa3o.");
+    def->sidetext = L("por hora");
+    def->min = 0;
+    def->mode = comSimple;
     def->set_default_value(new ConfigOptionFloat(0));
 
     // Orca: may remove this option later
@@ -13437,7 +13453,7 @@ PrintStatisticsConfigDef::PrintStatisticsConfigDef()
 
     def = this->add("total_cost", coFloat);
     def->label = L("Total cost");
-    def->tooltip = L("Total cost of all material used in the print. Calculated from filament_cost value in Filament Settings.");
+    def->tooltip = L("Filament price plus the printer energy, maintenance and other hourly costs for the estimated print time.");
 
     def = this->add("total_weight", coFloat);
     def->label = L("Total weight");

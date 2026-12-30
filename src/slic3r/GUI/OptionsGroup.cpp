@@ -1049,7 +1049,7 @@ void ConfigOptionsGroup::sys_color_changed()
 
 void ConfigOptionsGroup::refresh()
 {
-    if (custom_ctrl)
+    if (custom_ctrl && !custom_ctrl->IsBeingDeleted())
         custom_ctrl->Refresh();
 }
 

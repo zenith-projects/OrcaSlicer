@@ -135,11 +135,7 @@ function HandleStudio( pVal )
       $("#BambuCloudSection").hide();
     }
 
-    if (providers.indexOf("orca") >= 0) {
-      $("#LeftBoard").show();
-    } else {
-      $("#LeftBoard").hide();
-    }
+    $("#LeftBoard").show();
   } else if (strCmd == "network_plugin_installtip") {
     // Bambu Cloud is unreachable without the network plugin, so its row only carries the tip.
     let bMissing = pVal["show"] * 1 == 1;
@@ -166,6 +162,7 @@ function HandleStudio( pVal )
 /*---- OrcaCloud opens as a native pane beside this page, so the shell only switches its
       own cloud-mode state and asks the app to show or hide that pane (WebViewPanel::set_cloud_mode). ----*/
 var m_CloudMode=false;
+var m_ManageMode="";
 
 function SetCloudMode( bOn )
 {
@@ -177,13 +174,44 @@ function SetCloudMode( bOn )
 
 	if( bOn )
 	{
+		m_ManageMode="";
+		$("body").removeClass("manage-mode");
 		$(".BtnItem").removeClass("BtnItemSelected");
 		$(".BtnItem[menu='orca_cloud']").addClass("BtnItemSelected");
 	}
 }
 
+function SetManageMode( mode )
+{
+	if( mode==null || mode===false )
+		mode="";
+	if( m_ManageMode==mode )
+		return;
+
+	m_ManageMode=mode;
+	$("body").toggleClass("manage-mode", mode!="");
+
+	if( mode )
+	{
+		m_CloudMode=false;
+		$("body").removeClass("cloud-mode");
+		$(".BtnItem").removeClass("BtnItemSelected");
+		$(".BtnItem[menu='"+mode+"']").addClass("BtnItemSelected");
+	}
+	else if( !m_CloudMode )
+	{
+		$(".BtnItem").removeClass("BtnItemSelected");
+		$(".BtnItem[menu='recent']").addClass("BtnItemSelected");
+	}
+}
+
 function GotoCloud()
 {
+	if( m_ManageMode )
+	{
+		SetManageMode("");
+		SendSimpleCommand("homepage_close_manage");
+	}
 	SetCloudMode(true);
 	SendSimpleCommand("homepage_open_cloud");
 }
@@ -195,6 +223,11 @@ function GotoMenu( strMenu )
 	{
 		SetCloudMode(false);
 		SendSimpleCommand("homepage_close_cloud");
+	}
+	if( m_ManageMode )
+	{
+		SetManageMode("");
+		SendSimpleCommand("homepage_close_manage");
 	}
 
 	let MenuList=$(".BtnItem");
@@ -436,6 +469,27 @@ function SendSimpleCommand(command) {
 
 function SendMsg_GetOrcaLoginInfo() { SendSimpleCommand("get_orca_login_info"); }
 
+
+function OpenManage(mode)
+{
+	if( m_CloudMode )
+	{
+		SetCloudMode(false);
+		SendSimpleCommand("homepage_close_cloud");
+	}
+	SetManageMode(mode);
+	SendSimpleCommand(mode=="printer" ? "homepage_manage_printer" : "homepage_manage_filament");
+}
+
+function OnManagePrinter()
+{
+	OpenManage("printer");
+}
+
+function OnManageFilament()
+{
+	OpenManage("filament");
+}
 
 function SendMsg_GetRecentFile()
 {

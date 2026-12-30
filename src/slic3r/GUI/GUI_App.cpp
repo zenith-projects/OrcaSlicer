@@ -3825,22 +3825,19 @@ bool GUI_App::on_init_inner()
     Bind(wxEVT_IDLE, [this](wxIdleEvent& event)
     {
         bool curr_studio_active = this->is_studio_active();
-        if (m_studio_active != curr_studio_active) {
-            if (curr_studio_active) {
-                BOOST_LOG_TRIVIAL(info) << "studio is active, start to subscribe";
-                if (m_agent) {
-                    json j = json::object();
-                    m_agent->start_subscribe("app");
-                }
-            } else {
-                BOOST_LOG_TRIVIAL(info) << "studio is inactive, stop to subscribe";
-                if (m_agent) {
-                    json j = json::object();
-                    m_agent->stop_subscribe("app");
-                }
+        // Subscribe once and leave it up for the life of the window. The flag used
+        // to start true, so start_subscribe never ran until a 15-minute idle, and
+        // the following idle then called stop_subscribe and dropped the LAN session.
+        if (m_agent) {
+            static bool subscribed = false;
+            if (!subscribed && m_agent->start_subscribe("app") == 0) {
+                BOOST_LOG_TRIVIAL(info) << "printer subscription started";
+                subscribed = true;
             }
-            m_studio_active = curr_studio_active;
         }
+        if (m_studio_active != curr_studio_active && !curr_studio_active)
+            BOOST_LOG_TRIVIAL(info) << "studio is inactive, keeping the printer subscription";
+        m_studio_active = curr_studio_active;
 
 
         if (! plater_)
@@ -4405,6 +4402,13 @@ void GUI_App::switch_printer_agent()
 
     // Auto-switch MachineObject (new agent has empty device_info, so always re-select)
     select_machine(effective_agent_id);
+
+    // BBL presets do not name a host, so select_machine() leaves the printer
+    // unselected until the Device page is opened. Restore the last one here,
+    // including a saved LAN printer, as soon as this agent is installed.
+    if (effective_agent_id == BBL_PRINTER_AGENT_ID && m_device_manager
+        && m_device_manager->get_selected_machine() == nullptr)
+        m_device_manager->load_last_machine();
 }
 
 void GUI_App::switch_printer_agent_if_pending()
@@ -5621,6 +5625,19 @@ std::string GUI_App::handle_web_request(std::string cmd)
                 CallAfter([]() {
                     if (WebViewPanel* home = WebViewPanel::if_built())
                         home->set_cloud_mode(false);
+                });
+            }
+            else if (command_str.compare("homepage_manage_printer") == 0 || command_str.compare("homepage_manage_filament") == 0) {
+                const wxString kind = command_str.compare("homepage_manage_printer") == 0 ? wxString("printer") : wxString("filament");
+                CallAfter([kind] {
+                    if (WebViewPanel* home = WebViewPanel::if_built())
+                        home->show_preset_panel(kind);
+                });
+            }
+            else if (command_str.compare("homepage_close_manage") == 0) {
+                CallAfter([] {
+                    if (WebViewPanel* home = WebViewPanel::if_built())
+                        home->release_preset_panel();
                 });
             }
             else if (command_str.compare("get_recent_projects") == 0) {

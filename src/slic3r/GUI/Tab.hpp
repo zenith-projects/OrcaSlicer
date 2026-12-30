@@ -207,6 +207,8 @@ protected:
 
 	// just be used for edit filament dialog
     bool m_just_edit{false};
+    // Home hosts this tab: the list owns save and delete, so those buttons stay hidden.
+    bool m_hosted_in_home{false};
 
 	ScalableButton*			m_undo_btn;
 	ScalableButton*			m_undo_to_sys_btn;
@@ -364,12 +366,18 @@ public:
     void        reactive_preset_combo_box();
 	void        rebuild_page_tree();
     void		update_btns_enabling();
+    // While hosted on the home list, hide the preset chooser and its save/delete buttons.
+    void        set_hosted_in_home(bool hosted);
     void		update_preset_choice();
     // Select a new preset, possibly delete the current one.
     bool select_preset(std::string preset_name = "", bool delete_current = false, const std::string &last_selected_ph_printer_name = "", bool force_select = false, bool force_no_transfer = false);
 	bool		may_discard_current_dirty_preset(PresetCollection* presets = nullptr, const std::string& new_printer_name = "", bool no_transfer = false, bool no_transfer_variant = false);
 
     virtual void    clear_pages();
+    // Drop built page widgets without destroying the shared page sizer.
+    // The sizer is shared by every tab on this panel, so one tab's clear
+    // must forget the others' controls before the windows are deleted.
+    void            discard_page_widgets();
     virtual void    update_description_lines();
     virtual void    activate_selected_page(std::function<void()> throw_if_canceled);
 

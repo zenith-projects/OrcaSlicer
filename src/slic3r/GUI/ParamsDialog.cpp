@@ -16,6 +16,7 @@
 #include <wx/event.h>
 #include <wx/utils.h>
 #include "slic3r/GUI/Event.hpp"
+#include "WebViewDialog.hpp"
 
 class wxWindow;
 
@@ -94,6 +95,8 @@ ParamsDialog::ParamsDialog(wxWindow * parent)
 
 void ParamsDialog::Popup()
 {
+    if (WebViewPanel* home = WebViewPanel::if_built())
+        home->release_preset_panel();
     wxGetApp().UpdateDlgDarkUI(this);
 #ifdef __WIN32__
     Reparent(wxGetApp().mainframe);

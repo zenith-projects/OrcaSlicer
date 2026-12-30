@@ -42,6 +42,8 @@ class NetworkAgent;
 namespace GUI {
 
 
+class HomePresetList;
+
 class WebViewPanel : public wxPanel, public LazyInstance<WebViewPanel>
 {
 public:
@@ -126,6 +128,12 @@ public:
     // True while the OrcaCloud pane exists and is visible.
     bool cloud_mode_active() const { return m_cloud_browser && m_cloud_browser->IsShown(); }
 
+    // Hosts the printer or filament settings in the homepage content area. `kind` is "printer" or "filament".
+    void show_preset_panel(const wxString& kind);
+    // Puts that settings panel back on its dialog so a later popup still works.
+    void release_preset_panel();
+    bool preset_panel_hosted() const { return m_preset_panel_hosted; }
+
     // Loads `url` in the cloud pane — the webview that owns the session handoff. Raw LoadURL (no
     // wxURI re-serialisation) so the Complete URL's #fragment stays intact; never logged.
     void load_cloud_url(const wxString& url);
@@ -163,6 +171,10 @@ private:
     wxBoxSizer* m_content_sizer{nullptr};
     wxString m_home_url;
     bool m_reset_on_show{false};
+    // Printer/filament settings are parented here instead of their dialog.
+    bool m_preset_panel_hosted{false};
+    wxString m_preset_kind;
+    HomePresetList* m_preset_list{nullptr};
     // {web} origin (scheme://host[:port]) of the loaded pane. Set from every load, including the
     // plain cloud fallback, so navigation policy can keep {web} pages in the pane and send other
     // sites to the system browser.

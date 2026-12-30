@@ -2562,7 +2562,8 @@ namespace DoExport {
             total_cost          += weight * extruder->filament_cost() * 0.001;
         }
 
-        total_cost += config.time_cost.getFloat() * (normal_print_time/3600.0);
+        const double hourly_cost = config.time_cost.getFloat() + config.energy_cost_per_hour.getFloat() + config.maintenance_cost_per_hour.getFloat();
+        total_cost += hourly_cost * (normal_print_time/3600.0);
 
         print_statistics.total_extruded_volume = total_extruded_volume;
         print_statistics.total_used_filament   = total_used_filament;

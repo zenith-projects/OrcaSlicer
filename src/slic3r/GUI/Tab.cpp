@@ -401,10 +401,12 @@ void Tab::create_preset_tab()
 
     m_search_input->Bind(wxCUSTOMEVT_EXIT_SEARCH, [this](wxCommandEvent &) {
          Freeze();
-        if (m_presets_choice) m_presets_choice->Show();
+        if (m_presets_choice && !m_hosted_in_home) m_presets_choice->Show();
 
-        m_btn_save_preset->Show();
-        m_btn_delete_preset->Show(); // ORCA: fixes delete preset button visible while search box focused
+        if (!m_hosted_in_home) {
+            m_btn_save_preset->Show();
+            m_btn_delete_preset->Show(); // ORCA: fixes delete preset button visible while search box focused
+        }
         m_undo_btn->Show();          // ORCA: fixes revert preset button visible while search box focused
         m_btn_search->Show();
         m_search_item->Hide();
@@ -838,6 +840,8 @@ wxString Tab::translate_category(const wxString& title, Preset::Type preset_type
         if (preset && preset->get_printer_extruder_count() > 1)
             return tr(L("Extruders"));
     }
+    if (title == "Information and price")
+        return wxString::FromUTF8("Informa\xc3\xa7\xc3\xb5" "es e pre\xc3\xa7o");
     return tr(title);
 }
 
@@ -1284,7 +1288,7 @@ void Tab::update_extruder_switch_colors()
     std::vector<PageShp> pages_to_check;
     if (m_active_page) {
         const wxString t = m_active_page->title();
-        if (t == "Speed" || t == "Motion ability" || t == "Filament" ||
+        if (t == "Speed" || t == "Motion ability" || t == "Filament" || t == "Information and price" ||
             t == "Setting Overrides" || t == "Multimaterial" || is_printer_extruder_page(m_active_page)) {
             for (auto &p : m_pages){
                 if (p.get() == m_active_page) {
@@ -1477,7 +1481,7 @@ void Tab::update_changed_tree_ui()
                     get_sys_and_mod_flags("compatible_printers", sys_page, modified_page);
                 }
             }
-            if (page->title() == "Speed" || page->title() == "Motion ability" || page->title() == "Filament" || page->title() == "Setting Overrides" || page->title() == "Multimaterial" || is_printer_extruder_page(page.get())) {
+            if (page->title() == "Speed" || page->title() == "Motion ability" || page->title() == "Filament" || page->title() == "Information and price" || page->title() == "Setting Overrides" || page->title() == "Multimaterial" || is_printer_extruder_page(page.get())) {
                 auto options = generate_extruder_options();
                 for (size_t switch_index = 0; switch_index < options.size(); ++switch_index) {
                     std::vector<PageShp> pages_to_check = { page };
@@ -1973,12 +1977,15 @@ Tab* get_tab_for_option(const std::string& opt_key, Preset::Type type)
 
 static void update_option_tooltip(Field* field, const wxString& availability)
 {
-    if (!field || !field->getWindow())
+    if (!field)
+        return;
+    wxWindow* window = field->getWindow();
+    if (!window || window->IsBeingDeleted())
         return;
     wxString tooltip = field->get_tooltip_text(wxEmptyString);
     if (!availability.empty())
         tooltip = availability + "\n\n" + tooltip;
-    field->getWindow()->SetToolTip(tooltip);
+    window->SetToolTip(tooltip);
 }
 
 void Tab::toggle_option(const std::string& opt_key, bool toggle, int opt_index, const wxString& reason)
@@ -4759,35 +4766,22 @@ void TabFilament::build()
     m_presets = &m_preset_bundle->filaments;
     load_initial_data();
 
-    auto page = add_options_page(L("Filament"), "custom-gcode_filament"); // ORCA: icon only visible on placeholders
-        //BBS
+    const int notes_field_height = 25; // 250
+    auto page = add_options_page(L("Information and price"), "custom-gcode_note");
         auto optgroup = page->new_optgroup(L("Basic information"), L"param_information");
-        optgroup->append_single_option_line("filament_type", "material_basic_information#type"); // ORCA use same width with other elements
+        optgroup->append_single_option_line("filament_type", "material_basic_information#type");
         optgroup->append_single_option_line("filament_vendor", "material_basic_information#vendor");
-        optgroup->append_single_option_line("filament_soluble", "material_basic_information#soluble-material");
-        // BBS
-        optgroup->append_single_option_line("filament_is_support", "material_basic_information#support-material");
-        optgroup->append_single_option_line("filament_change_length", "material_basic_information#filament-ramming-length");
-
-        //optgroup->append_single_option_line("filament_colour");
         optgroup->append_single_option_line("required_nozzle_HRC", "material_basic_information#required-nozzle-hrc");
         optgroup->append_single_option_line("default_filament_colour", "material_basic_information#default-color");
         optgroup->append_single_option_line("filament_diameter", "material_basic_information#diameter");
-        optgroup->append_single_option_line("filament_adhesiveness_category", "material_basic_information#adhesiveness-category");
-
         optgroup->append_single_option_line("filament_density", "material_basic_information#density");
-        optgroup->append_single_option_line("filament_shrink", "material_basic_information#shrinkage-xy");
-        optgroup->append_single_option_line("filament_shrinkage_compensation_z", "material_basic_information#shrinkage-z");
         optgroup->append_single_option_line("filament_cost", "material_basic_information#price");
-        //BBS
         optgroup->append_single_option_line("temperature_vitrification", "material_basic_information#softening-temperature");
-        optgroup->append_single_option_line("idle_temperature", "material_basic_information#idle-temperature");
         Line line = { L("Recommended nozzle temperature"), L("Recommended nozzle temperature range of this filament. 0 means not set") };
         line.append_option(optgroup->get_option("nozzle_temperature_range_low", 0));
         line.append_option(optgroup->get_option("nozzle_temperature_range_high", 0));
         optgroup->append_line(line);
-
-        optgroup->m_on_change = [this, optgroup](t_config_option_key opt_key, boost::any value) {
+        optgroup->m_on_change = [this](t_config_option_key opt_key, boost::any value) {
             DynamicPrintConfig &filament_config = m_preset_bundle->filaments.get_edited_preset().config;
 
             update_dirty();
@@ -4797,6 +4791,23 @@ void TabFilament::build()
             }
             on_value_change(opt_key, value);
         };
+
+        optgroup = page->new_optgroup(L("Notes"), "note", 0);
+        optgroup->label_width = 0;
+        Option option = optgroup->get_option("filament_notes");
+        option.opt.full_width = true;
+        option.opt.height = notes_field_height;
+        optgroup->append_single_option_line(option);
+
+    page = add_options_page(L("Filament"), "custom-gcode_filament"); // ORCA: icon only visible on placeholders
+        optgroup = page->new_optgroup(wxString::FromUTF8("Propriedades do filamento"), L"param_information");
+        optgroup->append_single_option_line("filament_soluble", "material_basic_information#soluble-material");
+        optgroup->append_single_option_line("filament_is_support", "material_basic_information#support-material");
+        optgroup->append_single_option_line("filament_change_length", "material_basic_information#filament-ramming-length");
+        optgroup->append_single_option_line("filament_adhesiveness_category", "material_basic_information#adhesiveness-category");
+        optgroup->append_single_option_line("filament_shrink", "material_basic_information#shrinkage-xy");
+        optgroup->append_single_option_line("filament_shrinkage_compensation_z", "material_basic_information#shrinkage-z");
+        optgroup->append_single_option_line("idle_temperature", "material_basic_information#idle-temperature");
 
         // Orca: New section to focus on flow rate and PA to declutter general section
         optgroup = page->new_optgroup(L("Flow ratio and Pressure Advance"), L"param_flow_ratio_and_pressure_advance");
@@ -4811,7 +4822,7 @@ void TabFilament::build()
         optgroup->append_single_option_line("adaptive_pressure_advance_overhangs", "material_flow_ratio_and_pressure_advance#enable-adaptive-pressure-advance-for-overhangs-beta", 0);
         optgroup->append_single_option_line("adaptive_pressure_advance_bridges", "material_flow_ratio_and_pressure_advance#pressure-advance-for-bridges", 0);
 
-        Option option = optgroup->get_option("adaptive_pressure_advance_model", 0);
+        option = optgroup->get_option("adaptive_pressure_advance_model", 0);
         option.opt.full_width = true;
         option.opt.is_code = true;
         option.opt.height = 15;
@@ -5002,7 +5013,6 @@ void TabFilament::build()
         //BBS
         add_filament_overrides_page();
         const int gcode_field_height = 15; // 150
-        const int notes_field_height = 25; // 250
 
         auto edit_custom_gcode_fn = [this](const t_config_option_key& opt_key) { edit_custom_gcode(opt_key); };
 
@@ -5111,16 +5121,6 @@ void TabFilament::build()
         option = optgroup->get_option("compatible_prints_condition");
         option.opt.full_width = true;
         optgroup->append_single_option_line(option, "material_dependencies#process-condition");
-
-    page = add_options_page(L("Notes"), "custom-gcode_note"); // ORCA: icon only visible on placeholders
-        optgroup = page->new_optgroup(L("Notes"),"note", 0);
-        optgroup->label_width = 0;
-        option = optgroup->get_option("filament_notes");
-        option.opt.full_width = true;
-        option.opt.height = notes_field_height;// 250;
-        optgroup->append_single_option_line(option);
-
-        //build_preset_description_line(optgroup.get());
 }
 
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
@@ -5227,6 +5227,12 @@ void TabFilament::toggle_options()
                 _L("Activate air filtration and enable it on completion to edit the exhaust fan speed."));
         }
     }
+    if (m_active_page->title() == L("Information and price"))
+    {
+        bool is_pellet_printer = printer_cfg.opt_bool("pellet_modded_printer");
+        toggle_line("filament_diameter", !is_pellet_printer, -1, _L("Filament diameter is unavailable for pellet printers."));
+    }
+
     if (m_active_page->title() == L("Filament"))
     {
         bool pa = m_config->opt_bool("enable_pressure_advance", variant_index);
@@ -5270,7 +5276,6 @@ void TabFilament::toggle_options()
 
         bool is_pellet_printer = printer_cfg.opt_bool("pellet_modded_printer");
         toggle_line("pellet_flow_coefficient", is_pellet_printer, -1, _L("Enable the pellet printer option in the printer profile to use this setting."));
-        toggle_line("filament_diameter", !is_pellet_printer, -1, _L("Filament diameter is unavailable for pellet printers."));
 
         toggle_line("activate_chamber_temp_control", printer_cfg.opt_bool("support_chamber_temp_control"), -1,
             _L("The selected printer does not support chamber temperature control."));
@@ -5491,8 +5496,14 @@ void TabPrinter::build_fff()
     m_sys_extruders_count = parent_preset == nullptr ? 0 :
             static_cast<const ConfigOptionFloats*>(parent_preset->config.option("nozzle_diameter"))->values.size();
 
-    auto page = add_options_page(L("Basic information"), "custom-gcode_object-info"); // ORCA: icon only visible on placeholders
-    auto optgroup = page->new_optgroup(L("Printable space"), "param_printable_space");
+    auto page = add_options_page(L("Information and price"), "custom-gcode_note");
+    auto optgroup = page->new_optgroup(wxString::FromUTF8("Custo da impress\xc3\xa3o"), L"param_information");
+        optgroup->append_single_option_line("energy_cost_per_hour");
+        optgroup->append_single_option_line("maintenance_cost_per_hour");
+        optgroup->append_single_option_line("time_cost");
+
+    page = add_options_page(L("Printer"), "custom-gcode_object-info");
+    optgroup = page->new_optgroup(L("Printable space"), "param_printable_space");
 
         create_line_with_widget(optgroup.get(), "printable_area", "custom-svg-and-png-bed-textures_124612", [this](wxWindow* parent) {
            return 	create_bed_shape_widget(parent);
@@ -5617,7 +5628,6 @@ void TabPrinter::build_fff()
         optgroup->append_single_option_line("use_relative_e_distances", "printer_basic_information_advanced#use-relative-e-distances");
         optgroup->append_single_option_line("use_firmware_retraction", "printer_basic_information_advanced#use-firmware-retraction");
         // optgroup->append_single_option_line("spaghetti_detector");
-        optgroup->append_single_option_line("time_cost", "printer_basic_information_advanced#time-cost");
         optgroup->append_single_option_line("build_plate_tilt_x", "printer_basic_information_advanced#build-plate-tilt");
         optgroup->append_single_option_line("build_plate_tilt_y", "printer_basic_information_advanced#build-plate-tilt");
 
@@ -6729,7 +6739,7 @@ void TabPrinter::toggle_options()
     //if (m_active_page->title() == "Custom G-code") {
     //    toggle_option("change_filament_gcode", have_multiple_extruders);
     //}
-    if (m_active_page->title() == L("Basic information")) {
+    if (m_active_page->title() == L("Printer")) {
         const auto &printer_cfg = m_preset_bundle->printers.get_edited_preset().config;
 
         // SoftFever: hide BBL specific settings
@@ -7461,8 +7471,31 @@ void Tab::rebuild_page_tree()
     }
 }
 
+void Tab::set_hosted_in_home(bool hosted)
+{
+    m_hosted_in_home = hosted;
+    if (m_presets_choice)
+        m_presets_choice->Show(!hosted);
+    if (m_btn_save_preset)
+        m_btn_save_preset->Show(!hosted);
+    if (hosted) {
+        if (m_btn_delete_preset)
+            m_btn_delete_preset->Hide();
+    } else {
+        update_btns_enabling();
+    }
+    if (m_top_panel)
+        m_top_panel->Layout();
+}
+
 void Tab::update_btns_enabling()
 {
+    if (m_hosted_in_home) {
+        m_btn_delete_preset->Hide();
+        if (m_btn_save_preset)
+            m_btn_save_preset->Hide();
+        return;
+    }
     // we can delete any preset from the physical printer
     // and any user preset
     const Preset& preset = m_presets->get_edited_preset();
@@ -7890,13 +7923,17 @@ bool Tab::may_discard_current_dirty_preset(PresetCollection *presets /*= nullptr
     return true;
 }
 
+void Tab::discard_page_widgets()
+{
+    m_highlighter.invalidate();
+    for (auto p : m_pages)
+        if (p)
+            p->clear();
+}
+
 void Tab::clear_pages()
 {
-    // invalidated highlighter, if any exists
-    m_highlighter.invalidate();
-    // clear pages from the controlls
-    for (auto p : m_pages)
-        p->clear();
+    discard_page_widgets();
     //BBS: clear page in Parent
     //m_page_sizer->Clear(true);
     m_parent->clear_page();
@@ -8306,8 +8343,10 @@ void Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
     }
 
     // If current profile is saved, "delete preset" button have to be enabled
-    m_btn_delete_preset->Show();
-    m_btn_delete_preset->GetParent()->Layout();
+    if (!m_hosted_in_home) {
+        m_btn_delete_preset->Show();
+        m_btn_delete_preset->GetParent()->Layout();
+    }
 
     if (m_type == Preset::TYPE_PRINTER)
         static_cast<TabPrinter*>(this)->m_initial_extruders_count = static_cast<TabPrinter*>(this)->m_extruders_count;
@@ -8938,6 +8977,8 @@ void Tab::update_extruder_variants(int extruder_id, bool reload)
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << extruder_id;
     if (m_extruder_switch) {
         auto    nozzle_volumes = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
+        if (!nozzle_volumes)
+            return;
         int extruder_nums = m_preset_bundle->get_printer_extruder_count();
         nozzle_volumes->values.resize(extruder_nums);
 
@@ -9285,7 +9326,7 @@ void Tab::switch_excluder(int extruder_id, bool reload)
     // the range check below, which keeps the extruder_type read in get_index_for_extruder in range.
     if (m_type == Preset::TYPE_PRINTER && extruder_id == -1)
         extruder_id = get_current_active_extruder();
-    if (!m_variant_combo && (extruder_id >= (int)nozzle_volumes->size() || extruder_id >= (int)extruders->size()))
+    if (!m_variant_combo && (!nozzle_volumes || !extruders || extruder_id >= (int) nozzle_volumes->size() || extruder_id >= (int) extruders->size()))
         extruder_id = 0;
     if (m_extruder_switch) {
         int current_extruder = get_current_active_extruder();

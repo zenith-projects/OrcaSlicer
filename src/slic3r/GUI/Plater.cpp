@@ -1,4 +1,5 @@
 #include "Plater.hpp"
+#include "ZenithConfigMCP.hpp"
 #include "../Utils/NetworkAgent.hpp"
 #include "IPrinterAgent.hpp"
 #include "CalibUtils.hpp"
@@ -16119,6 +16120,7 @@ int Plater::new_project(bool skip_confirm, bool silent, const wxString& project_
 
     Model m;
     model().load_from(m); // new id avoid same path name
+    clear_zenith_config_journal();
 
     //select first plate
     get_partplate_list().select_plate(0);
@@ -16212,6 +16214,7 @@ void Plater::load_project(wxString const& filename2,
 
     // Take the Undo / Redo snapshot.
     reset();
+    clear_zenith_config_journal();
 
     Plater::TakeSnapshot snapshot(this, "Load Project", UndoRedo::SnapshotType::ProjectSeparator);
 
@@ -18288,6 +18291,15 @@ void Plater::load_gcode(const wxString& filename)
         double cost = current_result->filament_costs.at(extruder_id);
         double weight = volume.second * density * 0.001;
         total_cost += weight * cost * 0.001;
+    }
+    {
+        const double hours = current_result->print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time / 3600.0;
+        const DynamicPrintConfig& printer = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+        auto hourly_of = [&printer](const char* key) {
+            const auto* opt = printer.option<ConfigOptionFloat>(key);
+            return opt ? opt->value : 0.0;
+        };
+        total_cost += hours * (hourly_of("time_cost") + hourly_of("energy_cost_per_hour") + hourly_of("maintenance_cost_per_hour"));
     }
     current_print.print_statistics().total_cost = total_cost;
 

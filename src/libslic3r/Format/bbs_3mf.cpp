@@ -27,6 +27,9 @@
 
 #include "bbs_3mf.hpp"
 
+#include <condition_variable>
+#include <mutex>
+
 #include <boost/assert/source_location.hpp>
 #include <ios>
 #include <cstring>
@@ -9262,8 +9265,13 @@ public:
     void backup_soon() {
         boost::lock_guard lock(m_mutex);
         m_other_changes_backup = true;
-        m_tasks.push_back({ Backup, 0, std::string(), nullptr, { ++m_task_seq } });
-        m_cond.notify_all();
+        Task task{ Backup, 0, std::string(), nullptr, { ++m_task_seq } };
+        if (m_hold > 0)
+            m_deferred_backups.push_back(task);
+        else {
+            m_tasks.push_back(task);
+            m_cond.notify_all();
+        }
     }
 
     void remove_backup(Model& model, bool removeAll) {
@@ -9301,6 +9309,46 @@ public:
         m_next_backup += boost::posix_time::seconds(m_interval);
         m_cond.notify_all();
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " exit, and new interval is: " << m_interval;
+    }
+
+    void set_hold(bool hold) {
+        boost::lock_guard lock(m_mutex);
+        if (hold) {
+            ++m_hold;
+            return;
+        }
+        if (m_hold == 0)
+            return;
+        --m_hold;
+        if (m_hold == 0 && !m_deferred_backups.empty()) {
+            for (const Task& task : m_deferred_backups)
+                m_tasks.push_back(task);
+            m_deferred_backups.clear();
+            m_cond.notify_all();
+        }
+    }
+
+    void begin_export() {
+        std::lock_guard<std::mutex> lock(m_export_wait_mu);
+        ++m_export_depth;
+    }
+
+    void end_export() {
+        std::lock_guard<std::mutex> lock(m_export_wait_mu);
+        if (m_export_depth > 0)
+            --m_export_depth;
+        if (m_export_depth == 0)
+            m_export_wait_cv.notify_all();
+    }
+
+    bool export_busy() {
+        std::lock_guard<std::mutex> lock(m_export_wait_mu);
+        return m_export_depth > 0;
+    }
+
+    void wait_until_idle() {
+        std::unique_lock<std::mutex> lock(m_export_wait_mu);
+        m_export_wait_cv.wait(lock, [&] { return m_export_depth == 0; });
     }
 
     void put_other_changes()
@@ -9414,6 +9462,10 @@ private:
                     break;
                 std::function<void(int)> callback;
                 boost::unique_lock lock(m_mutex);
+                if (m_hold > 0) {
+                    m_deferred_backups.push_back(t);
+                    break;
+                }
                 if (m_task_seq != t.sequence) {
                     if (find(m_tasks.begin(), m_tasks.end(), Task{ Backup }) == m_tasks.end()) {
                         t.sequence = ++m_task_seq; // may has pending tasks, retry later
@@ -9424,12 +9476,14 @@ private:
                 }
                 callback = m_post_callback;
                 lock.unlock();
+                begin_export();
                 {
                     timer t("backup cost");
                     try {
                         if (callback) callback(1);
                     } catch (...) {}
                 }
+                end_export();
                 m_other_changes_backup = false;
                 break;
             }
@@ -9495,7 +9549,11 @@ public:
                 else
                     m_cond.wait(lock);
                 if (m_interval > 0 && boost::get_system_time() > m_next_backup) {
-                    m_tasks.push_back({ Backup, 0, std::string(), nullptr, { ++m_task_seq } });
+                    Task task{ Backup, 0, std::string(), nullptr, { ++m_task_seq } };
+                    if (m_hold > 0)
+                        m_deferred_backups.push_back(task);
+                    else
+                        m_tasks.push_back(task);
                     m_next_backup += boost::posix_time::seconds(m_interval);
                     // Maybe wakeup from power sleep
                     if (m_next_backup < boost::get_system_time())
@@ -9551,6 +9609,11 @@ private:
     boost::condition_variable m_cond;
     std::deque<Task> m_tasks;
     std::deque<Task> m_ui_tasks;
+    std::deque<Task> m_deferred_backups;
+    int m_hold{0};
+    int m_export_depth{0};
+    std::mutex m_export_wait_mu;
+    std::condition_variable m_export_wait_cv;
     size_t m_task_seq = 0;
     // param 0: should call run_ui_tasks
     // param 1: should backup current project
@@ -9779,6 +9842,21 @@ void remove_backup(Model& model, bool removeAll)
 void set_backup_interval(long interval)
 {
     _BBS_Backup_Manager::get().set_interval(interval);
+}
+
+void hold_backup(bool hold)
+{
+    _BBS_Backup_Manager::get().set_hold(hold);
+}
+
+bool backup_export_busy()
+{
+    return _BBS_Backup_Manager::get().export_busy();
+}
+
+void wait_until_backup_idle()
+{
+    _BBS_Backup_Manager::get().wait_until_idle();
 }
 
 void set_backup_callback(std::function<void(int)> callback)

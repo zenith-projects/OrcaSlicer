@@ -1,4 +1,5 @@
 #include "MainFrame.hpp"
+#include "slic3r/GUI/ZenithConfigMCP.hpp"
 
 #include <wx/event.h>
 #include "slic3r/GUI/Event.hpp"
@@ -1572,6 +1573,7 @@ void MainFrame::init_tabpanel() {
     m_plater->Hide();
 
     wxGetApp().plater_ = m_plater;
+    start_zenith_config_mcp(this);
 
 #ifdef SLIC3R_CAD
     // The experimental feature is off by default, and when it is off the page is never
@@ -1932,8 +1934,18 @@ bool MainFrame::is_active_and_shown_tab(wxPanel* panel)
 {
     if (panel == m_param_panel)
         panel = m_plater;
-    else
-        return m_param_dialog->IsShown();
+    else {
+        const bool dialog_shown = m_param_dialog && m_param_dialog->IsShown();
+        if (m_param_dialog && panel == m_param_dialog->panel()) {
+            if (dialog_shown)
+                return true;
+            // The same settings panel is hosted on the home page.
+            if (WebViewPanel* home = WebViewPanel::if_built())
+                if (home->preset_panel_hosted() && home->IsShownOnScreen())
+                    return true;
+        }
+        return dialog_shown;
+    }
 
     if (m_tabpanel->GetCurrentPage() != panel)
         return false;

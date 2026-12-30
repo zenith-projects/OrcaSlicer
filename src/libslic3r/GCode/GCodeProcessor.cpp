@@ -1411,7 +1411,8 @@ void GCodeProcessor::run_post_process()
         replace_tag(ETags::Silent_Print_Time_Placeholder, is_stealth_time_estimator_enabled() ?
                                                               get_time_dhm(PrintEstimatedStatistics::ETimeMode::Stealth) :
                                                               short_time("N/A"));
-        const double total_cost = filament_total_cost + m_print->config().time_cost.value * print_time_total_sec / 3600.0;
+        const double hourly_cost = m_print->config().time_cost.value + m_print->config().energy_cost_per_hour.value + m_print->config().maintenance_cost_per_hour.value;
+        const double total_cost = filament_total_cost + hourly_cost * print_time_total_sec / 3600.0;
         replace_tag(ETags::Total_Weight_Placeholder, Slic3r::float_to_string_decimal_point(filament_total_g, 2));
         replace_tag(ETags::Total_Cost_Placeholder, Slic3r::float_to_string_decimal_point(total_cost, 2));
         replace_tag(ETags::Total_Wipe_Tower_Cost_Placeholder,

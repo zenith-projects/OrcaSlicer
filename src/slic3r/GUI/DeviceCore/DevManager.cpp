@@ -462,6 +462,12 @@ namespace Slic3r
                 }
             }
             update_local_machine(*obj, config);
+
+            // The printer is remembered, but it is often discovered only after
+            // startup has already tried to restore the selection. Connect it
+            // the first time it shows up while nothing else is selected.
+            if (selected_machine.empty() && dev_id == get_user_last_machine())
+                set_selected_machine(dev_id);
         }
         catch (...) {
             ;
@@ -691,11 +697,11 @@ namespace Slic3r
                 // same dev_id, lan => disconnect and reconnect
                 else
                 {
-                    BOOST_LOG_TRIVIAL(info) << "set_selected_machine: same lan machine, dev_id =" << dev_id
-                        << ", disconnect and reconnect";
+                    BOOST_LOG_TRIVIAL(info) << "set_selected_machine: same lan machine, dev_id =" << dev_id;
 
-                    // lan mode printer reconnect printer
-                    if (m_agent)
+                    // A live LAN session stays up when the same printer is selected
+                    // again (returning to the Device page). Reconnect only if it died.
+                    if (m_agent && !it->second->is_connected())
                     {
                         m_agent->disconnect_printer();
                         it->second->reset();
@@ -1061,6 +1067,10 @@ namespace Slic3r
 
     void DeviceManager::record_user_last_machine(const std::string& dev_id)
     {
+        // Clearing the live selection (agent startup does this) must not forget
+        // the printer the user last used, or the next restore has nothing to open.
+        if (dev_id.empty())
+            return;
         if (AppConfig* config = get_app_config()) {
             config->set("user_last_selected_machine", dev_id);
         }
@@ -1082,14 +1092,15 @@ namespace Slic3r
 
     void DeviceManager::load_last_machine()
     {
-        // Only reconnect the remembered cloud machine. Do not select an arbitrary
-        // first machine: agent swaps intentionally leave the selection empty until
-        // the new agent explicitly selects its configured printer.
-        if (userMachineList.empty())
+        // Reconnect the remembered printer, whether it lives in the cloud list or
+        // was saved as a LAN machine. Do not pick an arbitrary first machine:
+        // agent swaps leave the selection empty until something selects one.
+        const auto& last_monitor_machine = get_user_last_machine();
+        if (last_monitor_machine.empty())
             return;
 
-        const auto& last_monitor_machine = get_user_last_machine();
-        if (userMachineList.find(last_monitor_machine) != userMachineList.end())
+        if (userMachineList.find(last_monitor_machine) != userMachineList.end()
+            || localMachineList.find(last_monitor_machine) != localMachineList.end())
             set_selected_machine(last_monitor_machine);
     }
 
@@ -1149,11 +1160,12 @@ namespace Slic3r
     {
         if (!m_manager) { return; }
 
+        // Keep the app active even when the network plug-in is not loaded yet,
+        // so the idle timeout cannot stop a LAN subscription that appears later.
+        Slic3r::GUI::wxGetApp().reset_to_active();
+
         NetworkAgent* agent = m_manager->get_agent();
         if (!agent) { return; }
-
-        // reset to active
-        Slic3r::GUI::wxGetApp().reset_to_active();
 
         MachineObject* obj = m_manager->get_selected_machine();
         if (!obj) { return; }
@@ -1166,9 +1178,11 @@ namespace Slic3r
             return;
         }
 
-        // do some refresh
+        // Keep a selected LAN printer alive without a Bambu account. The cloud
+        // refresh still requires a login.
         const auto cloud_provider = Slic3r::GUI::wxGetApp().get_printer_cloud_provider();
-        if (Slic3r::GUI::wxGetApp().is_user_login(cloud_provider))
+        const bool cloud_login = Slic3r::GUI::wxGetApp().is_user_login(cloud_provider);
+        if (obj->is_lan_mode_printer() || cloud_login)
         {
             try {
                 m_manager->check_pushing();
@@ -1178,7 +1192,9 @@ namespace Slic3r
             } catch (...) {
                 BOOST_LOG_TRIVIAL(error) << "DeviceManagerRefresher::on_timer check_pushing unknown exception";
             }
-
+        }
+        if (cloud_login)
+        {
             try {
                 agent->refresh_connection(cloud_provider);
             } catch (const std::exception& e) {

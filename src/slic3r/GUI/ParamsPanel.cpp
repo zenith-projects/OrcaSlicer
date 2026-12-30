@@ -563,6 +563,13 @@ void ParamsPanel::refresh_tabs()
 
 void ParamsPanel::clear_page()
 {
+    // The page sizer is shared. Destroying it deletes every tab's widgets,
+    // so each tab has to drop those pointers first.
+    for (wxPanel* panel : { m_tab_print, m_tab_print_plate, m_tab_print_object, m_tab_print_part, m_tab_print_layer,
+                             m_tab_filament, m_tab_printer }) {
+        if (auto* tab = dynamic_cast<Tab*>(panel))
+            tab->discard_page_widgets();
+    }
     if (m_page_sizer)
         m_page_sizer->Clear(true);
 }

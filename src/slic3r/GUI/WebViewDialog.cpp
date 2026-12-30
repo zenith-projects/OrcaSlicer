@@ -22,6 +22,14 @@
 #include "libslic3r/Config.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "Plater.hpp"
+#include "ParamsDialog.hpp"
+#include "ParamsPanel.hpp"
+#include "Tab.hpp"
+#include "PresetComboBoxes.hpp"
+#include "slic3r/GUI/Widgets/Button.hpp"
+#include <algorithm>
+#include <cstdio>
+#include <vector>
 #include <wx/filefn.h>
 #include <wx/filename.h>
 #include <sstream>
@@ -41,6 +49,7 @@
 #include <wx/uri.h>
 #include <wx/menu.h>
 #include <wx/button.h>
+#include <wx/scrolwin.h>
 
 #include <slic3r/GUI/Widgets/WebView.hpp>
 #include <slic3r/GUI/Widgets/WebViewHostDialog.hpp>
@@ -444,14 +453,530 @@ void WebViewPanel::apply_cloud_layout(bool cloud_on)
     if (!m_content_sizer)
         return;
 
-    // Cloud mode pins the homepage to the nav column width; otherwise it fills the panel.
+    // A side pane (cloud or preset settings) pins the homepage to the nav column.
+    const bool side_on = cloud_on || m_preset_panel_hosted;
     if (m_browser) {
         if (wxSizerItem* item = m_content_sizer->GetItem(m_browser))
-            item->SetProportion(cloud_on ? 0 : 1);
+            item->SetProportion(side_on ? 0 : 1);
         // kLeftNavWidth is in DIP: the web view's CSS px are DIP, so scale to physical pixels.
-        m_browser->SetMinSize(cloud_on ? m_browser->FromDIP(wxSize(kLeftNavWidth, -1)) : wxDefaultSize);
+        m_browser->SetMinSize(side_on ? m_browser->FromDIP(wxSize(kLeftNavWidth, -1)) : wxDefaultSize);
     }
     Layout();
+}
+
+static void set_preset_choices_visible(bool show)
+{
+    for (Preset::Type type : { Preset::TYPE_FILAMENT, Preset::TYPE_PRINTER }) {
+        Tab* tab = wxGetApp().get_tab(type);
+        if (!tab)
+            continue;
+        tab->set_hosted_in_home(!show);
+    }
+}
+
+static std::string config_text(const DynamicPrintConfig& cfg, const char* key)
+{
+    if (const auto* values = cfg.option<ConfigOptionStrings>(key))
+        return values->values.empty() ? std::string() : values->values.front();
+    if (const auto* value = cfg.option<ConfigOptionString>(key))
+        return value->value;
+    return {};
+}
+
+static std::string config_number(const DynamicPrintConfig& cfg, const char* key)
+{
+    const auto* values = cfg.option<ConfigOptionFloats>(key);
+    if (!values || values->values.empty())
+        return {};
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%g", values->values.front());
+    return buf;
+}
+
+static wxColour mix_colour(const wxColour& a, const wxColour& b, double t)
+{
+    const auto ch = [t](unsigned char x, unsigned char y) {
+        return static_cast<unsigned char>(x * (1.0 - t) + y * t);
+    };
+    return wxColour(ch(a.Red(), b.Red()), ch(a.Green(), b.Green()), ch(a.Blue(), b.Blue()));
+}
+
+static wxColour parse_filament_colour(const std::string& raw)
+{
+    if (raw.empty())
+        return wxColour();
+    std::string text = raw;
+    if (text.front() != '#')
+        text.insert(text.begin(), '#');
+    const wxColour colour(wxString::FromUTF8(text));
+    return colour.IsOk() ? colour : wxColour();
+}
+
+class PresetCard : public wxPanel
+{
+public:
+    PresetCard(wxWindow* parent, const wxColour& base, const wxColour& hover, const wxColour& selected, bool on)
+        : wxPanel(parent), m_base(base), m_hover_bg(hover), m_selected(on)
+    {
+        SetBackgroundColour(on ? selected : base);
+        const auto enter = [this](wxMouseEvent& event) {
+            set_hover(true);
+            event.Skip();
+        };
+        const auto leave = [this](wxMouseEvent& event) {
+            const wxPoint point = ScreenToClient(wxGetMousePosition());
+            if (!GetClientRect().Contains(point))
+                set_hover(false);
+            event.Skip();
+        };
+        Bind(wxEVT_ENTER_WINDOW, enter);
+        Bind(wxEVT_LEAVE_WINDOW, leave);
+        m_enter = enter;
+        m_leave = leave;
+    }
+
+    void watch(wxWindow* child)
+    {
+        child->Bind(wxEVT_ENTER_WINDOW, m_enter);
+        child->Bind(wxEVT_LEAVE_WINDOW, m_leave);
+    }
+
+private:
+    void set_hover(bool on)
+    {
+        if (m_selected || m_hover == on)
+            return;
+        m_hover = on;
+        SetBackgroundColour(on ? m_hover_bg : m_base);
+        Refresh();
+    }
+
+    wxColour m_base;
+    wxColour m_hover_bg;
+    bool m_selected{false};
+    bool m_hover{false};
+    std::function<void(wxMouseEvent&)> m_enter;
+    std::function<void(wxMouseEvent&)> m_leave;
+};
+
+class HomePresetList : public wxPanel
+{
+public:
+    HomePresetList(wxWindow* parent)
+        : wxPanel(parent)
+    {
+        SetBackgroundColour(wxGetApp().get_window_default_clr());
+        auto* sizer = new wxBoxSizer(wxVERTICAL);
+
+        auto* head = new wxBoxSizer(wxHORIZONTAL);
+        m_title = new wxStaticText(this, wxID_ANY, wxEmptyString);
+        m_title->SetFont(wxGetApp().bold_font());
+        m_title->SetForegroundColour(wxGetApp().get_label_clr_default());
+        m_count = new wxStaticText(this, wxID_ANY, wxEmptyString);
+        m_count->SetFont(wxGetApp().normal_font());
+        m_count->SetForegroundColour(wxGetApp().get_label_clr_default());
+        head->Add(m_title, 1, wxALIGN_CENTER_VERTICAL);
+        head->Add(m_count, 0, wxALIGN_CENTER_VERTICAL);
+        sizer->Add(head, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(16));
+
+        m_search = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxBORDER_SIMPLE);
+        m_search->SetHint(wxString::FromUTF8("Buscar"));
+        m_search->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { rebuild(true); });
+        sizer->Add(m_search, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+
+        m_scroll = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL | wxBORDER_NONE);
+        m_scroll->SetScrollRate(0, FromDIP(16));
+        m_scroll->SetBackgroundColour(GetBackgroundColour());
+        m_rows = new wxBoxSizer(wxVERTICAL);
+        m_scroll->SetSizer(m_rows);
+        sizer->Add(m_scroll, 1, wxEXPAND | wxTOP, FromDIP(6));
+
+        auto* actions = new wxBoxSizer(wxHORIZONTAL);
+        m_save = new Button(this, wxString::FromUTF8("Salvar"));
+        m_save->SetStyle(ButtonStyle::Confirm, ButtonType::Expanded);
+        m_save->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { run_preset_action(true); });
+        m_remove = new Button(this, wxString::FromUTF8("Remover"));
+        m_remove->SetStyle(ButtonStyle::Alert, ButtonType::Expanded);
+        m_remove->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { run_preset_action(false); });
+        actions->Add(m_save, 1, wxEXPAND | wxRIGHT, FromDIP(8));
+        actions->Add(m_remove, 1, wxEXPAND);
+        sizer->Add(actions, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM | wxTOP, FromDIP(12));
+
+        SetSizer(sizer);
+        SetMinSize(FromDIP(wxSize(320, -1)));
+        m_timer.SetOwner(this);
+        Bind(wxEVT_TIMER, [this](wxTimerEvent&) { rebuild(false); });
+    }
+
+    void show_type(Preset::Type type)
+    {
+        const bool switched = m_title->GetLabel().empty() || m_type != type;
+        m_type = type;
+        const bool filament = type != Preset::TYPE_PRINTER;
+        m_title->SetLabel(filament ? wxString::FromUTF8("Filamentos") : wxString::FromUTF8("Impressoras"));
+        m_search->SetHint(filament ? wxString::FromUTF8("Buscar filamento") : wxString::FromUTF8("Buscar impressora"));
+        if (switched)
+            m_search->ChangeValue(wxEmptyString);
+        rebuild(true);
+        if (!m_timer.IsRunning())
+            m_timer.Start(600);
+    }
+
+    void pause()
+    {
+        m_timer.Stop();
+    }
+
+    void run_preset_action(bool save)
+    {
+        m_timer.Stop();
+        if (Tab* tab = wxGetApp().get_tab(m_type)) {
+            if (save)
+                tab->save_preset();
+            else
+                tab->delete_preset();
+        }
+        if (IsShown())
+            m_timer.Start(600);
+        rebuild(true);
+    }
+
+    // The click is still inside the card. Rebuilding now would delete that window
+    // before wx finishes the mouse event.
+    void queue_pick(const std::string& name)
+    {
+        if (m_pick_queued || m_in_rebuild)
+            return;
+        m_pick_queued = true;
+        const Preset::Type type = m_type;
+        CallAfter([this, name, type] {
+            m_pick_queued = false;
+            if (!IsShown() || m_type != type)
+                return;
+            Tab* tab = wxGetApp().get_tab(m_type);
+            if (!tab)
+                return;
+            const std::string current = Preset::remove_suffix_modified(collection().get_edited_preset().name);
+            m_timer.Stop();
+            if (current != name)
+                tab->select_preset(name);
+            if (IsShown())
+                m_timer.Start(600);
+            rebuild(true);
+        });
+    }
+
+private:
+    PresetCollection& collection() const
+    {
+        PresetBundle* bundle = wxGetApp().preset_bundle;
+        return m_type == Preset::TYPE_PRINTER ? bundle->printers : bundle->filaments;
+    }
+
+    std::string signature() const
+    {
+        if (!wxGetApp().preset_bundle)
+            return {};
+        PresetCollection& presets = collection();
+        const std::string selected = Preset::remove_suffix_modified(presets.get_edited_preset().name);
+        std::string sig = selected;
+        sig.push_back(presets.current_is_dirty() ? '1' : '0');
+        for (const Preset& preset : presets.get_presets()) {
+            if (!listed(preset, selected))
+                continue;
+            sig.push_back('\n');
+            sig += preset.name;
+            sig += config_text(preset.config, "filament_type");
+            sig += config_text(preset.config, "filament_vendor");
+            sig += config_text(preset.config, "default_filament_colour");
+            sig += config_number(preset.config, "filament_cost");
+            sig += config_number(preset.config, "nozzle_diameter");
+        }
+        return sig;
+    }
+
+    bool listed(const Preset& preset, const std::string& selected) const
+    {
+        if (preset.is_default || !preset.is_visible)
+            return false;
+        if (preset.is_user() || preset.name == selected)
+            return true;
+        return m_type == Preset::TYPE_PRINTER && preset.is_compatible;
+    }
+
+    void rebuild(bool force)
+    {
+        if (m_in_rebuild || !wxGetApp().preset_bundle)
+            return;
+        const std::string sig = signature();
+        if (Tab* tab = wxGetApp().get_tab(m_type))
+            if (TabPresetComboBox* choice = tab->get_combo_box())
+                if (choice->IsShown())
+                    choice->Hide();
+        if (!force && sig == m_signature)
+            return;
+
+        m_in_rebuild = true;
+        m_signature = sig;
+
+        PresetCollection& presets = collection();
+        const std::string selected = Preset::remove_suffix_modified(presets.get_edited_preset().name);
+        const bool dirty = presets.current_is_dirty();
+        const wxColour bg = wxGetApp().get_window_default_clr();
+        const wxColour selected_bg = wxGetApp().get_color_selected_btn_bg();
+        const wxColour text = wxGetApp().get_label_clr_default();
+        const wxColour muted(
+            (text.Red() * 2 + bg.Red()) / 3,
+            (text.Green() * 2 + bg.Green()) / 3,
+            (text.Blue() * 2 + bg.Blue()) / 3);
+
+        struct Card
+        {
+            std::string name;
+            std::string group;
+            bool user{false};
+            wxString title;
+            wxString detail;
+            wxColour swatch;
+            bool has_swatch{false};
+        };
+        const wxString query = m_search->GetValue().Lower();
+        const bool filament = m_type != Preset::TYPE_PRINTER;
+        const wxString dot = wxString::FromUTF8(" \xc2\xb7 ");
+        std::vector<Card> cards;
+        for (const Preset& preset : presets.get_presets()) {
+            if (!listed(preset, selected))
+                continue;
+            Card card;
+            card.name = preset.name;
+            card.user = preset.is_user();
+            card.title = wxString::FromUTF8(preset.name);
+            wxString detail;
+            const auto add_detail = [&](const wxString& part) {
+                if (part.empty())
+                    return;
+                if (!detail.empty())
+                    detail += dot;
+                detail += part;
+            };
+            if (filament) {
+                const std::string type_name = config_text(preset.config, "filament_type");
+                card.group = type_name.empty() ? "Outros" : type_name;
+                add_detail(wxString::FromUTF8(config_text(preset.config, "filament_vendor")));
+                const std::string price = config_number(preset.config, "filament_cost");
+                if (!price.empty() && price != "0")
+                    add_detail(wxString::FromUTF8(price + " / kg"));
+                card.swatch = parse_filament_colour(config_text(preset.config, "default_filament_colour"));
+                card.has_swatch = card.swatch.IsOk();
+            } else {
+                card.group = preset.vendor && !preset.vendor->name.empty() ? preset.vendor->name : "Outras";
+                const std::string nozzle = config_number(preset.config, "nozzle_diameter");
+                if (!nozzle.empty())
+                    add_detail(wxString::FromUTF8(nozzle + " mm"));
+            }
+            if (preset.name == selected && dirty)
+                add_detail(wxString::FromUTF8("alterado"));
+            card.detail = detail;
+            if (!query.empty()) {
+                const wxString hay = (card.title + " " + card.detail + " " + wxString::FromUTF8(card.group)).Lower();
+                if (hay.Find(query) == wxNOT_FOUND)
+                    continue;
+            }
+            cards.push_back(std::move(card));
+        }
+        std::sort(cards.begin(), cards.end(), [](const Card& a, const Card& b) {
+            const bool a_other = a.group == "Outros" || a.group == "Outras";
+            const bool b_other = b.group == "Outros" || b.group == "Outras";
+            if (a_other != b_other)
+                return !a_other;
+            if (a.group != b.group)
+                return a.group < b.group;
+            if (a.user != b.user)
+                return a.user > b.user;
+            return a.title.CmpNoCase(b.title) < 0;
+        });
+
+        int scroll_x = 0;
+        int scroll_y = 0;
+        m_scroll->GetViewStart(&scroll_x, &scroll_y);
+        m_rows->Clear(true);
+        m_count->SetLabel(wxString::Format("%u", static_cast<unsigned>(cards.size())));
+        m_count->SetForegroundColour(muted);
+
+        const wxColour card_bg = mix_colour(bg, text, wxGetApp().dark_mode() ? 0.08 : 0.04);
+        m_search->SetBackgroundColour(card_bg);
+        m_search->SetForegroundColour(text);
+        const wxColour card_hover = mix_colour(bg, selected_bg, 0.18);
+        const wxColour card_on = mix_colour(bg, selected_bg, 0.32);
+        const wxColour accent(0, 150, 136);
+        std::string previous_group;
+        for (const Card& card : cards) {
+            if (card.group != previous_group) {
+                previous_group = card.group;
+                auto* header = new wxStaticText(m_scroll, wxID_ANY, wxString::FromUTF8(card.group));
+                header->SetFont(wxGetApp().bold_font());
+                header->SetForegroundColour(muted);
+                m_rows->Add(header, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(14));
+            }
+
+            const bool is_selected = card.name == selected;
+            auto* row = new PresetCard(m_scroll, card_bg, card_hover, card_on, is_selected);
+            auto* row_sizer = new wxBoxSizer(wxHORIZONTAL);
+            auto* bar = new wxPanel(row, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(3, -1)));
+            bar->SetBackgroundColour(is_selected ? accent : card_bg);
+            bar->SetMinSize(FromDIP(wxSize(3, -1)));
+            row_sizer->Add(bar, 0, wxEXPAND);
+
+            auto* body = new wxBoxSizer(wxVERTICAL);
+            auto* name = new wxStaticText(row, wxID_ANY, card.title, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+            name->SetFont(wxGetApp().bold_font());
+            name->SetForegroundColour(text);
+            if (card.has_swatch) {
+                auto* line = new wxBoxSizer(wxHORIZONTAL);
+                auto* swatch = new wxPanel(row, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(14, 14)));
+                swatch->SetMinSize(FromDIP(wxSize(14, 14)));
+                swatch->SetMaxSize(FromDIP(wxSize(14, 14)));
+                swatch->SetBackgroundColour(card.swatch);
+                line->Add(swatch, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+                line->Add(name, 1, wxALIGN_CENTER_VERTICAL);
+                body->Add(line, 0, wxEXPAND);
+                row->watch(swatch);
+            } else {
+                body->Add(name, 0, wxEXPAND);
+            }
+            row->watch(name);
+            if (!card.detail.empty()) {
+                auto* line = new wxStaticText(row, wxID_ANY, card.detail, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+                line->SetFont(wxGetApp().normal_font());
+                line->SetForegroundColour(muted);
+                body->Add(line, 0, wxEXPAND | wxTOP, FromDIP(2));
+                row->watch(line);
+            }
+            row_sizer->Add(body, 1, wxEXPAND | wxALL, FromDIP(10));
+            row->SetSizer(row_sizer);
+            m_rows->Add(row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(8));
+
+            const std::string preset_name = card.name;
+            const auto pick = [this, preset_name](wxMouseEvent&) { queue_pick(preset_name); };
+            row->Bind(wxEVT_LEFT_UP, pick);
+            bar->Bind(wxEVT_LEFT_UP, pick);
+            for (wxWindow* child : row->GetChildren())
+                child->Bind(wxEVT_LEFT_UP, pick);
+        }
+
+        if (cards.empty()) {
+            auto* empty = new wxStaticText(m_scroll, wxID_ANY,
+                query.empty()
+                    ? (filament ? wxString::FromUTF8("Nenhum filamento criado") : wxString::FromUTF8("Nenhuma impressora"))
+                    : wxString::FromUTF8("Nenhum resultado"));
+            empty->SetForegroundColour(muted);
+            empty->Wrap(FromDIP(260));
+            m_rows->Add(empty, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(16));
+        }
+
+        if (m_remove)
+            m_remove->Enable(presets.get_edited_preset().can_overwrite());
+
+        m_scroll->FitInside();
+        m_scroll->Scroll(scroll_x, scroll_y);
+        m_scroll->Layout();
+        Layout();
+        m_in_rebuild = false;
+    }
+
+    Preset::Type m_type{Preset::TYPE_FILAMENT};
+    wxStaticText* m_title{nullptr};
+    wxStaticText* m_count{nullptr};
+    wxTextCtrl* m_search{nullptr};
+    wxScrolledWindow* m_scroll{nullptr};
+    wxBoxSizer* m_rows{nullptr};
+    Button* m_save{nullptr};
+    Button* m_remove{nullptr};
+    wxTimer m_timer;
+    std::string m_signature;
+    bool m_in_rebuild{false};
+    bool m_pick_queued{false};
+};
+
+void WebViewPanel::show_preset_panel(const wxString& kind)
+{
+    const Preset::Type type = kind == wxS("printer") ? Preset::TYPE_PRINTER : Preset::TYPE_FILAMENT;
+    MainFrame* frame = wxGetApp().mainframe;
+    if (!frame || !frame->m_param_dialog || !m_content_sizer)
+        return;
+    ParamsDialog* dialog = frame->m_param_dialog;
+    ParamsPanel* panel = dialog->panel();
+    Tab* tab = wxGetApp().get_tab(type);
+    if (!panel || !tab)
+        return;
+
+    if (cloud_mode_active())
+        set_cloud_mode(false);
+
+    if (panel->GetParent() != this) {
+        if (wxWindow* parent = panel->GetParent())
+            if (wxSizer* sizer = parent->GetSizer())
+                sizer->Detach(panel);
+        panel->Reparent(this);
+    }
+
+    if (!m_preset_list) {
+        m_preset_list = new HomePresetList(this);
+        m_preset_list->Hide();
+    }
+    if (m_content_sizer->GetItem(panel))
+        m_content_sizer->Detach(panel);
+    if (!m_content_sizer->GetItem(m_preset_list))
+        m_content_sizer->Add(m_preset_list, 0, wxEXPAND);
+    if (!m_content_sizer->GetItem(panel))
+        m_content_sizer->Add(panel, 1, wxEXPAND);
+
+    m_preset_panel_hosted = true;
+    m_preset_kind = kind;
+    m_preset_list->pause();
+    m_preset_list->Show();
+    panel->Show();
+    // Filament and printer share this page. Clear it before the other tab builds,
+    // or the printer costs stay on screen after switching back to filament.
+    panel->clear_page();
+    panel->set_active_tab(tab);
+    apply_cloud_layout(cloud_mode_active());
+    tab->OnActivate();
+    tab->restore_last_select_item();
+    set_preset_choices_visible(false);
+    m_preset_list->show_type(type);
+    wxGetApp().UpdateDarkUIWin(panel);
+    RunScript(wxString::Format("SetManageMode('%s')", kind));
+}
+
+void WebViewPanel::release_preset_panel()
+{
+    if (!m_preset_panel_hosted)
+        return;
+
+    MainFrame* frame = wxGetApp().mainframe;
+    ParamsDialog* dialog = frame ? frame->m_param_dialog : nullptr;
+    ParamsPanel* panel = dialog ? dialog->panel() : nullptr;
+    if (panel && panel->GetParent() == this) {
+        if (m_content_sizer)
+            m_content_sizer->Detach(panel);
+        panel->Reparent(dialog);
+        if (wxSizer* sizer = dialog->GetSizer()) {
+            sizer->Add(panel, 1, wxEXPAND);
+            dialog->Layout();
+        }
+    }
+
+    if (m_preset_list) {
+        m_preset_list->pause();
+        m_preset_list->Hide();
+    }
+    set_preset_choices_visible(true);
+
+    m_preset_panel_hosted = false;
+    m_preset_kind.clear();
+    apply_cloud_layout(cloud_mode_active());
+    RunScript("SetManageMode('')");
 }
 
 void WebViewPanel::load_cloud_url(const wxString& url)
@@ -543,6 +1068,8 @@ void WebViewPanel::cloud_signed_out(const wxString& signout_url)
 
 void WebViewPanel::set_cloud_mode(bool on, const wxString& url, const wxString& page_url)
 {
+    if (on)
+        release_preset_panel();
     if (on) {
         // load_cloud_url records the origin from whatever it loads, including the plain cloud
         // fallback used when `url` is empty.
@@ -1013,6 +1540,8 @@ void WebViewPanel::OnDocumentLoaded(wxWebViewEvent& evt)
     // A reloaded homepage loses its cloud-mode class; restore it if the pane is open.
     if (m_cloud_browser && m_cloud_browser->IsShown())
         RunScript("SetCloudMode(true)");
+    else if (m_preset_panel_hosted)
+        RunScript(wxString::Format("SetManageMode('%s')", m_preset_kind));
     UpdateState();
     SendCloudProvidersInfo();
 }
