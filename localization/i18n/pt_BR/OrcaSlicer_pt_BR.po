@@ -37307,3 +37307,7 @@ msgstr "Custo total da impressão: o material usado, calculado a partir do valor
 # AI Translated
 msgid "Information and price"
 msgstr "Informações e preço"
+
+# AI Translated
+msgid "Filament properties"
+msgstr "Propriedades do filamento"

@@ -103,12 +103,12 @@ void PublishTabFilament::build()
 {
     TabFilament::build();
     // A control that performs an action has no value to publish per key: drop it rather than show a
-    // row the dialog cannot check.
-    prune_publish_pages(m_pages, is_action_option);
-    // The model keys and free-text notes are not published settings: the dialog has no rows for
-    // them, so the pages would only show an empty or uncheckable section.
+    // row the dialog cannot check. Free-text notes are not a published setting either.
+    prune_publish_pages(m_pages, [](const std::string &key) { return is_action_option(key) || key == "filament_notes"; });
+    // The model keys are not published settings: the dialog has no rows for them, so the page would
+    // only show an empty or uncheckable section.
     m_pages.erase(std::remove_if(m_pages.begin(), m_pages.end(), [](const PageShp &page) {
-                      return page->title() == "Dependencies" || page->title() == "Notes";
+                      return page->title() == "Dependencies";
                   }),
                   m_pages.end());
 }

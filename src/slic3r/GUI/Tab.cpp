@@ -1593,7 +1593,7 @@ void Tab::update_extruder_switch_colors()
     std::vector<PageShp> pages_to_check;
     if (m_active_page) {
         const wxString t = m_active_page->title();
-        if (t == "Speed" || t == "Motion ability" || t == "Filament" ||
+        if (t == "Speed" || t == "Motion ability" || t == "Filament" || (m_type == Preset::TYPE_FILAMENT && t == "Information and price") ||
             t == "Setting Overrides" || t == "Multimaterial" || is_printer_extruder_page(m_active_page)) {
             for (auto &p : m_pages){
                 if (p.get() == m_active_page) {
@@ -1786,7 +1786,7 @@ void Tab::update_changed_tree_ui()
                     get_sys_and_mod_flags("compatible_printers", sys_page, modified_page);
                 }
             }
-            if (page->title() == "Speed" || page->title() == "Motion ability" || page->title() == "Filament" || page->title() == "Setting Overrides" || page->title() == "Multimaterial" || is_printer_extruder_page(page.get())) {
+            if (page->title() == "Speed" || page->title() == "Motion ability" || page->title() == "Filament" || (m_type == Preset::TYPE_FILAMENT && page->title() == "Information and price") || page->title() == "Setting Overrides" || page->title() == "Multimaterial" || is_printer_extruder_page(page.get())) {
                 auto options = generate_extruder_options();
                 for (size_t switch_index = 0; switch_index < options.size(); ++switch_index) {
                     std::vector<PageShp> pages_to_check = { page };
@@ -5305,29 +5305,21 @@ void TabFilament::build()
     m_presets = publish_presets() ? publish_presets() : &m_preset_bundle->filaments;
     load_initial_data();
 
-    auto page = add_options_page(L("Filament"), "custom-gcode_filament"); // ORCA: icon only visible on placeholders
+    const int notes_field_height = 25; // 250
+
+    auto page = add_options_page(L("Information and price"), "custom-gcode_note"); // ORCA: icon only visible on placeholders
         //BBS
         auto optgroup = page->new_optgroup(L("Basic information"), L"param_information");
         optgroup->append_single_option_line("filament_type", "material_basic_information#type"); // ORCA use same width with other elements
         optgroup->append_single_option_line("filament_vendor", "material_basic_information#vendor");
-        optgroup->append_single_option_line("filament_soluble", "material_basic_information#soluble-material");
-        // BBS
-        optgroup->append_single_option_line("filament_is_support", "material_basic_information#support-material");
-        optgroup->append_single_option_line("filament_change_length", "material_basic_information#filament-ramming-length");
-
         //optgroup->append_single_option_line("filament_colour");
         optgroup->append_single_option_line("required_nozzle_HRC", "material_basic_information#required-nozzle-hrc");
         optgroup->append_single_option_line("default_filament_colour", "material_basic_information#default-color");
         optgroup->append_single_option_line("filament_diameter", "material_basic_information#diameter");
-        optgroup->append_single_option_line("filament_adhesiveness_category", "material_basic_information#adhesiveness-category");
-
         optgroup->append_single_option_line("filament_density", "material_basic_information#density");
-        optgroup->append_single_option_line("filament_shrink", "material_basic_information#shrinkage-xy");
-        optgroup->append_single_option_line("filament_shrinkage_compensation_z", "material_basic_information#shrinkage-z");
         optgroup->append_single_option_line("filament_cost", "material_basic_information#price");
         //BBS
         optgroup->append_single_option_line("temperature_vitrification", "material_basic_information#softening-temperature");
-        optgroup->append_single_option_line("idle_temperature", "material_basic_information#idle-temperature");
         Line line = { L("Recommended nozzle temperature"), L("Recommended nozzle temperature range of this filament. 0 means not set") };
         line.append_option(optgroup->get_option("nozzle_temperature_range_low", 0));
         line.append_option(optgroup->get_option("nozzle_temperature_range_high", 0));
@@ -5344,6 +5336,24 @@ void TabFilament::build()
             on_value_change(opt_key, value);
         };
 
+        optgroup = page->new_optgroup(L("Notes"), "note", 0);
+        optgroup->label_width = 0;
+        Option option = optgroup->get_option("filament_notes");
+        option.opt.full_width = true;
+        option.opt.height = notes_field_height;
+        optgroup->append_single_option_line(option);
+
+    page = add_options_page(L("Filament"), "custom-gcode_filament"); // ORCA: icon only visible on placeholders
+        optgroup = page->new_optgroup(L("Filament properties"), L"param_information");
+        optgroup->append_single_option_line("filament_soluble", "material_basic_information#soluble-material");
+        // BBS
+        optgroup->append_single_option_line("filament_is_support", "material_basic_information#support-material");
+        optgroup->append_single_option_line("filament_change_length", "material_basic_information#filament-ramming-length");
+        optgroup->append_single_option_line("filament_adhesiveness_category", "material_basic_information#adhesiveness-category");
+        optgroup->append_single_option_line("filament_shrink", "material_basic_information#shrinkage-xy");
+        optgroup->append_single_option_line("filament_shrinkage_compensation_z", "material_basic_information#shrinkage-z");
+        optgroup->append_single_option_line("idle_temperature", "material_basic_information#idle-temperature");
+
         // Orca: New section to focus on flow rate and PA to declutter general section
         optgroup = page->new_optgroup(L("Flow ratio and Pressure Advance"), L"param_flow_ratio_and_pressure_advance");
         optgroup->append_single_option_line("pellet_flow_coefficient", "printer_basic_information_advanced#pellet-modded-printer");
@@ -5357,7 +5367,7 @@ void TabFilament::build()
         optgroup->append_single_option_line("adaptive_pressure_advance_overhangs", "material_flow_ratio_and_pressure_advance#enable-adaptive-pressure-advance-for-overhangs-beta", 0);
         optgroup->append_single_option_line("adaptive_pressure_advance_bridges", "material_flow_ratio_and_pressure_advance#pressure-advance-for-bridges", 0);
 
-        Option option = optgroup->get_option("adaptive_pressure_advance_model", 0);
+        option = optgroup->get_option("adaptive_pressure_advance_model", 0);
         option.opt.full_width = true;
         option.opt.is_code = true;
         option.opt.height = 15;
@@ -5549,7 +5559,6 @@ void TabFilament::build()
         //BBS
         add_filament_overrides_page();
         const int gcode_field_height = 15; // 150
-        const int notes_field_height = 25; // 250
 
         auto edit_custom_gcode_fn = [this](const t_config_option_key& opt_key) { edit_custom_gcode(opt_key); };
 
@@ -5664,14 +5673,6 @@ void TabFilament::build()
         option.opt.full_width = true;
         optgroup->append_single_option_line(option, "material_dependencies#process-condition");
 
-    page = add_options_page(L("Notes"), "custom-gcode_note"); // ORCA: icon only visible on placeholders
-        optgroup = page->new_optgroup(L("Notes"),"note", 0);
-        optgroup->label_width = 0;
-        option = optgroup->get_option("filament_notes");
-        option.opt.full_width = true;
-        option.opt.height = notes_field_height;// 250;
-        optgroup->append_single_option_line(option);
-
         //build_preset_description_line(optgroup.get());
 }
 
@@ -5779,6 +5780,9 @@ void TabFilament::toggle_options()
                 _L("Activate air filtration and enable it on completion to edit the exhaust fan speed."));
         }
     }
+    if (m_active_page->title() == L("Information and price"))
+        toggle_line("filament_diameter", !printer_cfg.opt_bool("pellet_modded_printer"), -1, _L("Filament diameter is unavailable for pellet printers."));
+
     if (m_active_page->title() == L("Filament"))
     {
         bool pa = m_config->opt_bool("enable_pressure_advance", variant_index);
@@ -5822,7 +5826,6 @@ void TabFilament::toggle_options()
 
         bool is_pellet_printer = printer_cfg.opt_bool("pellet_modded_printer");
         toggle_line("pellet_flow_coefficient", is_pellet_printer, -1, _L("Enable the pellet printer option in the printer profile to use this setting."));
-        toggle_line("filament_diameter", !is_pellet_printer, -1, _L("Filament diameter is unavailable for pellet printers."));
 
         toggle_line("activate_chamber_temp_control", printer_cfg.opt_bool("support_chamber_temp_control"), -1,
             _L("The selected printer does not support chamber temperature control."));
