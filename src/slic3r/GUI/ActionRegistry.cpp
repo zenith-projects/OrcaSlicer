@@ -1215,8 +1215,12 @@ nlohmann::json ActionRegistry::describe(const Query& query)
                            {"section", shown_section(a)},
                            {"kind", a.kind == AppActionKind::Plugin ? "plugin" : "command"}};
         std::string description = a.automation_description;
-        if (description.empty() && !a.tooltip.empty())
-            description = a.tooltip.substr(0, 300);
+        if (description.empty() && !a.tooltip.empty()) {
+            std::size_t cut = std::min<std::size_t>(a.tooltip.size(), 300);
+            while (cut > 0 && cut < a.tooltip.size() && (static_cast<unsigned char>(a.tooltip[cut]) & 0xC0) == 0x80) // inside a UTF-8 character
+                --cut;
+            description = a.tooltip.substr(0, cut);
+        }
         if (!description.empty())
             j["description"] = description;
         if (a.input_schema.is_object() && !a.input_schema.value("properties", nlohmann::json::object()).empty())
