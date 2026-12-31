@@ -6,9 +6,12 @@
 // and dialogs; their commands are in ProjectTools.cpp, PlateTools.cpp and FilamentTools.cpp. Also the commands made
 // from the presets' and the settings mode's menu items.
 
+#include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
+#include "slic3r/GUI/Mcp/ChangeLog.hpp"
 #include "slic3r/GUI/Mcp/McpArguments.hpp"
 #include "slic3r/GUI/Mcp/McpTargets.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
+#include "slic3r/GUI/Mcp/VideoOverlay.hpp"
 #include "slic3r/GUI/ActionRegistry.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
@@ -53,6 +56,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -66,6 +70,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -959,6 +964,109 @@ wxDataViewItem filament_row(const ConfigTarget& t)
         throw ToolFailure("This part has no row in the object list (a cut connector); set the object's filament instead");
     return row;
 }
+
+// ---- What a settings change is recorded by (ChangeLog), so that it can be reverted ----
+
+std::optional<std::string> config_value(const DynamicPrintConfig& config, const std::string& key)
+{
+    return config.has(key) ? std::make_optional(config.opt_serialize(key)) : std::nullopt;
+}
+
+// The number of extruders of the printer being edited. UI thread.
+std::size_t printer_extruder_count()
+{
+    const auto* diameters = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+    return diameters != nullptr ? diameters->size() : 0;
+}
+
+// The filament an object and each of its parts have of their own, by ObjectID: setting an object's clears its parts'.
+std::map<std::size_t, std::optional<std::string>> own_filaments(const ModelObject& object)
+{
+    std::map<std::size_t, std::optional<std::string>> filaments{{object.id().id, config_value(object.config.get(), "extruder")}};
+    for (const ModelVolume* volume : object.volumes)
+        filaments.emplace(volume->id().id, config_value(volume->config.get(), "extruder"));
+    return filaments;
+}
+
+// Records what one settings_set call changes: made before the change, it compares with what is there once it is done. A
+// person's pick is not recorded, nor a call without the runtime. UI thread.
+class ChangeRecording
+{
+public:
+    ChangeRecording(const ToolContext& ctx, const json& args, const ConfigTarget& t) : m_args(args), m_before(*t.config)
+    {
+        AutomationRuntime* runtime = ctx.person() ? nullptr : wxGetApp().automation_if_started();
+        if (runtime == nullptr)
+            return;
+        m_log             = &runtime->changes();
+        m_change.job      = ctx.job_id();
+        m_change.plugin   = ctx.caller_plugin();
+        m_change.target   = t.target;
+        if (t.object == nullptr) {
+            m_change.type      = arg_string(args, "type", "process");
+            m_change.name      = t.preset->name;
+            m_change.extruders = printer_extruder_count();
+            return;
+        }
+        m_change.name      = t.volume != nullptr ? t.volume->name : t.object->name;
+        m_change.object_id = t.object->id().id;
+        m_change.part_id   = t.volume != nullptr ? t.volume->id().id : 0;
+        if (t.range)
+            std::tie(m_change.min_z, m_change.max_z) = *t.range;
+        m_filaments = own_filaments(*t.object);
+    }
+
+    // The target's settings are `after` now.
+    void done(const DynamicPrintConfig& after, const ModelObject* object)
+    {
+        if (m_log == nullptr)
+            return;
+        const json values   = m_args.value("values", json::object());
+        const bool switched = object == nullptr && collection(preset_type(m_change.type)).get_edited_preset().name != m_change.name;
+        const json changed = changed_settings(m_before, after);
+        for (const auto& [key, value] : changed.items())
+            // Another preset's settings all differ: only those the call names are its own.
+            if (!switched || values.contains(key))
+                add(key, config_value(m_before, key), config_value(after, key));
+        if (switched)
+            m_change.irreversible = "It switched the printer from the preset \"" + m_change.name + "\" to another; select that one to go back";
+        if (object != nullptr) {
+            const std::size_t target = m_change.part_id != 0 ? m_change.part_id : m_change.object_id;
+            for (const auto& [owner, now] : own_filaments(*object))
+                if (const auto was = m_filaments.find(owner); owner != target && was != m_filaments.end() && was->second != now)
+                    add("extruder", was->second, now, owner);
+        }
+        commit();
+    }
+
+    // The printer has `count` extruders now, which changes the length of its other settings too.
+    void extruders_changed(std::size_t count)
+    {
+        if (m_log == nullptr || count == m_change.extruders)
+            return;
+        add("extruders_count", std::to_string(m_change.extruders), std::to_string(count));
+        m_change.irreversible = "The number of extruders changes the printer's other settings with it; set extruders_count to go back";
+        commit();
+    }
+
+private:
+    void add(const std::string& key, std::optional<std::string> before, std::optional<std::string> after, std::size_t owner = 0)
+    {
+        m_change.values.push_back({key, std::move(before), std::move(after), owner, is_sensitive_key(key)});
+    }
+    void commit()
+    {
+        m_change.time_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        m_log->add(std::move(m_change));
+        m_log = nullptr;
+    }
+
+    const json&              m_args;
+    const DynamicPrintConfig m_before;
+    ChangeLog*               m_log = nullptr; // none: nothing is recorded
+    SettingsChange           m_change;
+    std::map<std::size_t, std::optional<std::string>> m_filaments;
+};
 
 // A changed option as the tab marks it, key or key#index: the key, and the entry (-1 for the whole value).
 std::pair<std::string, int> option_entry(const std::string& id)
@@ -2474,8 +2582,12 @@ void register_preset_tools(CommandCatalog& catalog)
                                           arg_string(args, "reset_to", "saved") == "parent" ? &compare_preset(t, ":parent") :
                                                                                                &collection(t.type).get_selected_preset();
                 const DynamicPrintConfig before = *t.config;
-                if (t.type == Preset::TYPE_PRINTER && t.object == nullptr && values_in.contains("extruders_count"))
-                    return set_extruders_count(args, before);
+                ChangeRecording          recording(ctx, args, t);
+                if (t.type == Preset::TYPE_PRINTER && t.object == nullptr && values_in.contains("extruders_count")) {
+                    json out = set_extruders_count(args, before);
+                    recording.extruders_changed(printer_extruder_count());
+                    return out;
+                }
                 // A preset's value is checked against what it will replace: after reset_all, the saved preset.
                 const DynamicPrintConfig&                        basis = reset_all ? collection(t.type).get_selected_preset().config : *t.config;
                 const auto                                       extruders = printer_extruders();
@@ -2526,16 +2638,20 @@ void register_preset_tools(CommandCatalog& catalog)
                     // Every value is checked before the first change: the nozzle cards' picks, then the rest parsed.
                     const NozzlePicks nozzles = t.type == Preset::TYPE_PRINTER ? nozzle_picks(values, *t.config) : NozzlePicks();
                     parse_values();
-                    if (reset_all) {
-                        reverted = collection(t.type).current_dirty_options();
-                        tab->on_roll_back_value();
-                    }
-                    if (t.type == Preset::TYPE_PRINTER)
-                        pick_nozzles(nozzles, reset_all && !reverted.empty());
                     try {
+                        if (reset_all) {
+                            reverted = collection(t.type).current_dirty_options();
+                            tab->on_roll_back_value();
+                        }
+                        if (t.type == Preset::TYPE_PRINTER)
+                            pick_nozzles(nozzles, reset_all && !reverted.empty());
                         if (!values.empty())
                             tab->apply_preset_config_values(values);
                     } catch (const std::exception& e) {
+                        // A call that fails part way has changed what it did before.
+                        recording.done(*resolve_target(args, false).config, nullptr);
+                        if (dynamic_cast<const ToolFailure*>(&e) != nullptr)
+                            throw;
                         throw ToolFailure(e.what());
                     }
                 } else {
@@ -2581,6 +2697,7 @@ void register_preset_tools(CommandCatalog& catalog)
                 // its own, changed in place.
                 const ConfigTarget        reread = t.object == nullptr ? resolve_target(args, false) : ConfigTarget();
                 const DynamicPrintConfig& after  = t.object == nullptr ? *reread.config : *t.config;
+                recording.done(after, t.object);
                 json applied = json::object();
                 for (auto it = values_in.begin(); it != values_in.end(); ++it)
                     applied[it.key()] = after.has(it.key()) ? json(after.opt_serialize(it.key())) : json();

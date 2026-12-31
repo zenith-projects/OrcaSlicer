@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AutomationRuntimePtr.hpp"
+#include "ChangeLog.hpp"
 #include "FollowedThreads.hpp"
 #include "JobRegistry.hpp"
 #include "McpCore.hpp"
@@ -150,6 +151,8 @@ public:
     McpRecorder&  recorder() { return *m_recorder; }
     // What the Agent Activity pane lists: told about every call, and about the calls the endpoint refuses. Any thread.
     ActivityLog&  activity() { return *m_activity; }
+    // The settings changes automation made in the open project, which change_revert puts back. UI thread.
+    ChangeLog&    changes() { return m_changes; }
     // Called on the UI thread when the activity log has changed since it was last read; empty for none. UI thread.
     void set_activity_listener(std::function<void()> listener) { m_activity_listener = std::move(listener); }
 
@@ -251,6 +254,7 @@ private:
     std::unique_ptr<UiDispatcher>  m_dispatcher;
     JobRegistry                    m_jobs;
     Journal                        m_journal;
+    ChangeLog                      m_changes; // UI thread
     // Before the invoker, so it outlives the invoker's callbacks, which read it.
     std::unique_ptr<ModalTracker>  m_modals;
     // Before the core, which reports its calls to them.

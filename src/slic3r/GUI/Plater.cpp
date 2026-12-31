@@ -204,6 +204,7 @@
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
+#include "Mcp/AutomationRuntime.hpp"
 #include "GLTexture.hpp"
 #include "Operations/PreferenceOps.hpp"
 
@@ -17133,6 +17134,13 @@ Print&          Plater::fff_print()         { return p->fff_print; }
 const SLAPrint& Plater::sla_print() const   { return p->sla_print; }
 SLAPrint&       Plater::sla_print()         { return p->sla_print; }
 
+// Another project is open: the changes automation made in the one before it are not reverted here.
+static void forget_automation_changes()
+{
+    if (Mcp::AutomationRuntime* runtime = wxGetApp().automation_if_started())
+        runtime->changes().clear();
+}
+
 int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& project_name, bool reload_presets)
 {
     bool transfer_preset_changes = false;
@@ -17201,6 +17209,7 @@ int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& proje
 
     Model m;
     model().load_from(m); // new id avoid same path name
+    forget_automation_changes();
 
     //select first plate
     get_partplate_list().select_plate(0);
@@ -17300,6 +17309,7 @@ void Plater::load_project(wxString const& filename2,
         m_only_gcode = false;
         m_exported_file = false;
         reset();
+        forget_automation_changes();
         // Take the Undo / Redo snapshot.
         snapshot.emplace(this, "Load Project", UndoRedo::SnapshotType::ProjectSeparator);
     };

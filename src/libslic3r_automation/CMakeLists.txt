@@ -19,6 +19,8 @@ set(SLIC3R_AUTOMATION_SOURCES
     CommandCatalog.cpp
     CommandCatalog.hpp
     CommandTypes.hpp
+    Mcp/ChangeLog.cpp
+    Mcp/ChangeLog.hpp
     Mcp/FollowedThreads.cpp
     Mcp/FollowedThreads.hpp
     Mcp/JobRegistry.cpp
