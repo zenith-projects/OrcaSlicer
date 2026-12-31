@@ -6059,8 +6059,14 @@ void TabPrinter::build_fff()
     m_sys_extruders_count = parent_preset == nullptr ? 0 :
             static_cast<const ConfigOptionFloats*>(parent_preset->config.option("nozzle_diameter"))->values.size();
 
-    auto page = add_options_page(L("Basic information"), "custom-gcode_object-info"); // ORCA: icon only visible on placeholders
-    auto optgroup = page->new_optgroup(L("Printable space"), "param_printable_space");
+    auto page = add_options_page(L("Information and price"), "custom-gcode_note"); // ORCA: icon only visible on placeholders
+    auto optgroup = page->new_optgroup(L("Printing cost"), L"param_information");
+        optgroup->append_single_option_line("energy_cost_per_hour");
+        optgroup->append_single_option_line("maintenance_cost_per_hour");
+        optgroup->append_single_option_line("time_cost", "printer_basic_information_advanced#time-cost");
+
+    page = add_options_page(L("Basic information"), "custom-gcode_object-info"); // ORCA: icon only visible on placeholders
+    optgroup = page->new_optgroup(L("Printable space"), "param_printable_space");
 
         create_line_with_widget(optgroup.get(), "printable_area", "custom-svg-and-png-bed-textures_124612", [this](wxWindow* parent) {
            return 	create_bed_shape_widget(parent);
@@ -6185,7 +6191,6 @@ void TabPrinter::build_fff()
         optgroup->append_single_option_line("use_relative_e_distances", "printer_basic_information_advanced#use-relative-e-distances");
         optgroup->append_single_option_line("use_firmware_retraction", "printer_basic_information_advanced#use-firmware-retraction");
         // optgroup->append_single_option_line("spaghetti_detector");
-        optgroup->append_single_option_line("time_cost", "printer_basic_information_advanced#time-cost");
         optgroup->append_single_option_line("build_plate_tilt_x", "printer_basic_information_advanced#build-plate-tilt");
         optgroup->append_single_option_line("build_plate_tilt_y", "printer_basic_information_advanced#build-plate-tilt");
 

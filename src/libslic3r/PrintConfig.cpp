@@ -1156,6 +1156,15 @@ double primary_nozzle_diameter(const ConfigBase &config)
     return 0.0;
 }
 
+double printer_cost_per_hour(const ConfigBase &config)
+{
+    double total = 0.0;
+    for (const char *key : {"energy_cost_per_hour", "maintenance_cost_per_hour", "time_cost"})
+        if (const auto *opt = config.option<ConfigOptionFloat>(key))
+            total += opt->value;
+    return total;
+}
+
 double layer_grid_nozzle_diameter(const ConfigBase &config)
 {
     const double primary = primary_nozzle_diameter(config);
@@ -5696,12 +5705,28 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionInt(0));
 
 
-    def = this->add("time_cost", coFloat);
-    def->label = L("Time cost");
-    def->tooltip = L("The printer cost per hour.");
+    def = this->add("energy_cost_per_hour", coFloat);
+    def->label = L("Energy cost");
+    def->tooltip = L("What the printer spends on electricity per hour of printing.");
     def->sidetext = L("money/h");
     def->min     = 0;
-    def->mode    = comAdvanced;
+    def->mode    = comSimple;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("maintenance_cost_per_hour", coFloat);
+    def->label = L("Maintenance cost");
+    def->tooltip = L("What to set aside for printer maintenance per hour of printing.");
+    def->sidetext = L("money/h");
+    def->min     = 0;
+    def->mode    = comSimple;
+    def->set_default_value(new ConfigOptionFloat(0));
+
+    def = this->add("time_cost", coFloat);
+    def->label = L("Other hourly costs");
+    def->tooltip = L("Any other printer cost per hour of printing. It is added to the energy and maintenance costs.");
+    def->sidetext = L("money/h");
+    def->min     = 0;
+    def->mode    = comSimple;
     def->set_default_value(new ConfigOptionFloat(0));
 
     // Orca: may remove this option later
@@ -14961,7 +14986,7 @@ PrintStatisticsConfigDef::PrintStatisticsConfigDef()
 
     def = this->add("total_cost", coFloat);
     def->label = L("Total cost");
-    def->tooltip = L("Total cost of all material used in the print. Calculated from filament_cost value in Filament Settings.");
+    def->tooltip = L("Total cost of the print: the material used, calculated from filament_cost value in Filament Settings, plus the printer's hourly costs for the estimated print time.");
 
     def = this->add("total_weight", coFloat);
     def->label = L("Total weight");

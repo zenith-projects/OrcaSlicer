@@ -1366,6 +1366,49 @@ TEST_CASE("Print statistics in custom G-code match the final print statistics", 
     }
 }
 
+TEST_CASE("The printer's hourly costs are added to the print cost", "[Print]")
+{
+    // Total cost and print hours of the same cube, with the given hourly costs.
+    const auto cost_and_hours = [](const std::string &energy, const std::string &maintenance, const std::string &other) {
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({
+            { "machine_end_gcode",         "; cost={total_cost}\n; seconds={print_time_total_sec}\n" },
+            { "filament_density",          "1.25" },
+            { "filament_cost",             "20" },
+            { "energy_cost_per_hour",      energy },
+            { "maintenance_cost_per_hour", maintenance },
+            { "time_cost",                 other },
+        });
+        Print print;
+        Model model;
+        init_print({ cube(20) }, print, model, config);
+        const std::string gcode    = "\n" + Slic3r::Test::gcode(print);
+        const auto        value_of = [&gcode](const std::string &key) {
+            const std::string prefix = "\n; " + key + "=";
+            const size_t      start  = gcode.find(prefix);
+            REQUIRE(start != std::string::npos);
+            return std::stod(gcode.substr(start + prefix.size()));
+        };
+        const double total = print.print_statistics().total_cost;
+        // The G-code post-processing computes the cost on its own.
+        CHECK_THAT(value_of("cost"), Catch::Matchers::WithinAbs(total, 0.006));
+        return std::make_pair(total, value_of("seconds") / 3600.0);
+    };
+
+    const auto [material_only, hours] = cost_and_hours("0", "0", "0");
+    REQUIRE(material_only > 0.);
+    REQUIRE(hours > 0.);
+
+    const auto [energy, maintenance, other, hourly] = GENERATE(table<std::string, std::string, std::string, double>({
+        { "100", "0",  "0",  100. },
+        { "0",   "50", "0",  50. },
+        { "0",   "0",  "25", 25. },
+        { "100", "50", "25", 175. },
+    }));
+    CAPTURE(energy, maintenance, other);
+    CHECK_THAT(cost_and_hours(energy, maintenance, other).first, Catch::Matchers::WithinAbs(material_only + hourly * hours, 0.01));
+}
+
 TEST_CASE("Print statistics in custom G-code cannot be used in a calculation", "[Print]")
 {
     const std::string key = GENERATE(as<std::string>{}, "total_weight", "used_filament", "total_cost", "print_time", "normal_print_time",

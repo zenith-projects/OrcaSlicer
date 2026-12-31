@@ -18114,6 +18114,9 @@ void Plater::load_gcode(const wxString& filename)
         total_weight += weight;
         total_cost += weight * cost * 0.001;
     }
+    // The hourly costs belong to the printer in use, so they come from its preset, not from the file.
+    const double print_hours = ps.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time / 3600.0;
+    total_cost += printer_cost_per_hour(wxGetApp().preset_bundle->printers.get_edited_preset().config) * print_hours;
     current_print.print_statistics().total_cost = total_cost;
     // The legend shows these too, and subtracts the support and tower filament from them.
     current_print.print_statistics().total_used_filament = total_used_filament;

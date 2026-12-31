@@ -770,6 +770,8 @@ extern bool is_single_ext_multi_nozzle(const ConfigBase &config);
 extern int get_effective_ams_nozzle_idx(const ConfigBase &config);
 // Diameter the process preset was authored for: the printer variant, else the first nozzle_diameter.
 extern double primary_nozzle_diameter(const ConfigBase &config);
+// Energy, maintenance and other hourly costs of the printer together. An option missing from the config counts as 0.
+extern double printer_cost_per_hour(const ConfigBase &config);
 // Diameter the object layer grid is anchored to: 0.2 in multi nozzle diameter mode, otherwise the primary
 // diameter, so slicing without the mode stays bit-identical.
 extern double layer_grid_nozzle_diameter(const ConfigBase &config);
@@ -1961,7 +1963,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                bbl_bed_temperature_gcode))
     ((ConfigOptionEnum<GCodeFlavor>,   gcode_flavor))
     ((ConfigOptionBool,                gcode_skip_config_block))
-    ((ConfigOptionFloat,               time_cost)) 
+    ((ConfigOptionFloat,               time_cost))
+    ((ConfigOptionFloat,               energy_cost_per_hour))
+    ((ConfigOptionFloat,               maintenance_cost_per_hour))
     ((ConfigOptionString,              layer_change_gcode))
     ((ConfigOptionString,              time_lapse_gcode))
     ((ConfigOptionString,              wrapping_detection_gcode))

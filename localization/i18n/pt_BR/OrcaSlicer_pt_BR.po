@@ -37271,3 +37271,39 @@ msgstr ""
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
 msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
 msgstr "Distribui as cores pelos valores baixos para destacar saliências leves, enquanto as mais acentuadas compartilham as últimas cores."
+
+# AI Translated
+msgid "Printing cost"
+msgstr "Custo de impressão"
+
+# AI Translated
+msgid "Energy cost"
+msgstr "Custo de energia"
+
+# AI Translated
+msgid "What the printer spends on electricity per hour of printing."
+msgstr "Quanto a impressora gasta de eletricidade por hora de impressão."
+
+# AI Translated
+msgid "Maintenance cost"
+msgstr "Custo de manutenção"
+
+# AI Translated
+msgid "What to set aside for printer maintenance per hour of printing."
+msgstr "Quanto reservar para a manutenção da impressora por hora de impressão."
+
+# AI Translated
+msgid "Other hourly costs"
+msgstr "Outros custos por hora"
+
+# AI Translated
+msgid "Any other printer cost per hour of printing. It is added to the energy and maintenance costs."
+msgstr "Qualquer outro custo da impressora por hora de impressão. É somado aos custos de energia e de manutenção."
+
+# AI Translated
+msgid "Total cost of the print: the material used, calculated from filament_cost value in Filament Settings, plus the printer's hourly costs for the estimated print time."
+msgstr "Custo total da impressão: o material usado, calculado a partir do valor filament_cost nas Configurações de Filamento, mais os custos por hora da impressora pelo tempo estimado de impressão."
+
+# AI Translated
+msgid "Information and price"
+msgstr "Informações e preço"
