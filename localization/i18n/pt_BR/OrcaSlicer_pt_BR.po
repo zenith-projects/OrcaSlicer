@@ -37325,3 +37325,15 @@ msgstr "Bico de %1% mm"
 # AI Translated
 msgid "Nothing found"
 msgstr "Nada encontrado"
+
+# AI Translated
+msgid "List settings changes"
+msgstr "Listar alterações de configurações"
+
+# AI Translated
+msgid "Revert a settings change"
+msgstr "Reverter uma alteração de configurações"
+
+# AI Translated
+msgid "Revert all settings changes"
+msgstr "Reverter todas as alterações de configurações"

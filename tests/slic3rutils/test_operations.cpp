@@ -2153,6 +2153,8 @@ const std::map<std::string, const char*> kExceptions = {
     {"object_set_variable_layer_height", kOneEntryPoint},
     {"plate_set_custom_gcode", kOneEntryPoint},
     {"settings_set", kOneEntryPoint},
+    {"change_revert", kOneEntryPoint},
+    {"change_revert_all", kOneEntryPoint},
     {"plate_set_settings", kOneEntryPoint},
     {"project_set_settings", kOneEntryPoint},
     {"filament_set_colour", kOneEntryPoint},

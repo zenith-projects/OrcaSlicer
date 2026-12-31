@@ -222,12 +222,21 @@ a code above the top layer; `inside_layer` marks a code of the moves slider, whi
 | `settings_list_pages` | The pages of a type's settings tab and the groups on each, with how many settings each holds: the places `settings_list` takes as `where` | `type`: process, printer, filament, object, region |
 | `settings_get` | The settings named, with what each does; or what an object, a part or a height range overrides, and where each value comes from | `keys`, `compare`; `type`; `target`: global, object, part, height_range |
 | `settings_set` | Change settings as typing them into their tab does: a preset's, or the overrides an object, a part or a height range carries | `values`; `type`, `target`; `reset_all`, `reset_to`: saved, parent |
+| `change_list` | The changes `settings_set` made since the project was opened, newest first, each with its values before and after | `include_reverted` |
+| `change_revert` | Put the settings one of those calls changed back | `change_id` |
+| `change_revert_all` | Put back every one that can be, newest first |  |
 | `preset_import` | Import presets from a preset file, an archive or a bundle, or the settings a G-code was sliced with | `path`; `on_conflict`: skip, overwrite |
 | `preset_export` | Open the Export Preset Bundle dialog, which the caller answers | `path`, the folder |
 | `preset_sync` | Synchronize user presets with the cloud account |  |
 | `preset_migrate_filaments` | Migrate legacy user filament presets |  |
 | `settings_set_mode` | Switch the settings view to Simple, Advanced or Expert | `mode`: simple, advanced, expert |
 | `settings_toggle_developer_mode` | Turn Developer mode on or off; a menu item, not listed |  |
+
+A preset's change is not in the undo history, and an object's lies there among the person's own steps, so the
+runtime logs what each `settings_set` call changed (`ChangeLog`), and `change_revert` puts it back: a preset's values
+through its tab, an object's as one undo step. A value edited since is overwritten too, and the reply's `conflicts`
+say what was there. A change that selected another nozzle variant's preset, or changed the number of extruders, is
+listed and can't be reverted. The log lasts until another project is opened, and is never saved.
 
 An agent finds a setting by what it does: `settings_list_pages {type}` gives a tab's pages and groups, and
 `settings_list {type, where}` a group's settings with their values and meta, whose `description` is the setting's
@@ -919,23 +928,23 @@ How the actions are made and found is in mcp-server.md, Speed Dial catalog.
 
 Each command runs under a guard (mcp-server.md, Threading):
 
-- **Inspect**, 29 commands: the lists and reads, `app_state`, `app_wait`, `app_log`, `printer_status`,
+- **Inspect**, 30 commands: the lists and reads, `app_state`, `app_wait`, `app_log`, `printer_status`,
   `window_screenshot`, `widget_list`, `replay_export` and the three recording commands. They run behind a
   modal dialog and inside another call.
 - **Recover**, 9 commands: `job_cancel`, `window_set`, `dialog_answer`, `dialog_auto_answer`, and the input
   commands that act on what is on screen, `widget_click`, `widget_set_value`, `keyboard_press`,
   `mouse_gesture` and `webview_run_javascript`. They act on a modal dialog that holds the app; aimed outside
   the topmost dialog, the input commands are held to the mutate rules.
-- **Mutate**, the other 97. A call is refused while a modal dialog is open, or while it would run inside
+- **Mutate**, the other 99. A call is refused while a modal dialog is open, or while it would run inside
   another call's nested loop, and changes to the project are refused while a slice, an export or a
   background job holds it.
 
 Access labels, which `tools/list` sends as MCP's annotations (mcp-server.md, Tool catalog, says why each is
 set as it is):
 
-- **read_only**, 25 commands: `tool_list`, `tool_describe`, `action_list`, `app_state`, `app_wait`, `app_log`,
+- **read_only**, 26 commands: `tool_list`, `tool_describe`, `action_list`, `app_state`, `app_wait`, `app_log`,
   `preferences_get`, `project_get_settings`, `filament_list`, `object_list`, `plate_get_settings`, `plate_list`,
-  `plate_slice_stats`, `preset_list`, `settings_list`, `settings_list_pages`, `settings_get`, `printer_list_models`, `printer_status`,
+  `plate_slice_stats`, `preset_list`, `settings_list`, `settings_list_pages`, `settings_get`, `change_list`, `printer_list_models`, `printer_status`,
   `plugin_list`, `window_list`, `window_screenshot`, `script_list_api`, `script_describe_api` and `widget_list`. These are idempotent too, and so
   is `dialog_auto_answer`.
 - **destructive**, 3: `preset_delete` and `plugin_uninstall`, whose every call removes what a person made,

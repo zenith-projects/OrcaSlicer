@@ -1,6 +1,7 @@
 #include "ChangeLog.hpp"
 
 #include <algorithm>
+#include <iterator>
 
 namespace Slic3r { namespace GUI { namespace Mcp {
 
@@ -11,6 +12,15 @@ namespace {
 json value_json(const std::optional<std::string>& value, bool secret)
 {
     return !value ? json() : secret && !value->empty() ? json("\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2") : json(*value);
+}
+
+bool same_target(const SettingsChange& a, const SettingsChange& b)
+{
+    if (a.target != b.target)
+        return false;
+    if (a.target == "global")
+        return a.type == b.type && a.name == b.name;
+    return a.object_id == b.object_id && a.part_id == b.part_id && a.min_z == b.min_z && a.max_z == b.max_z;
 }
 
 } // namespace
@@ -93,6 +103,19 @@ void ChangeLog::mark_reverted(uint64_t id)
     if (found == m_changes.end() || found->reverted)
         return;
     found->reverted = true;
+    for (const SettingsChange::Value& value : found->values)
+        for (auto later = std::next(found); later != m_changes.end(); ++later) {
+            if (later->reverted || !same_target(*later, *found))
+                continue;
+            const auto next = std::find_if(later->values.begin(), later->values.end(), [&value](const SettingsChange::Value& other) {
+                return other.key == value.key && other.owner == value.owner;
+            });
+            if (next == later->values.end())
+                continue;
+            if (next->before == value.after)
+                next->before = value.before;
+            break;
+        }
     notify();
 }
 

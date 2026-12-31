@@ -1110,6 +1110,150 @@ json filament_slots(const std::string& name)
     return slots;
 }
 
+// Puts a preset's settings back as they were before `change`, as settings_set writes them. Returns why it cannot, in
+// English, else an empty string; `conflicts` gets the values overwritten though they changed since. UI thread.
+std::string revert_preset_change(const SettingsChange& change, json& conflicts)
+{
+    const Preset::Type type = preset_type(change.type);
+    json               args{{"type", change.type}};
+    if (type == Preset::TYPE_FILAMENT) {
+        const json slots = filament_slots(change.name);
+        if (slots.empty())
+            return "No filament slot uses the preset \"" + change.name + "\" now";
+        args["filament_slot"] = slots.front();
+    } else if (collection(type).get_edited_preset().name != change.name) {
+        return "The " + change.type + " preset \"" + change.name + "\" is not the one being edited now; select it first";
+    } else if (printer_extruder_count() != change.extruders) {
+        return "The printer has another number of extruders than when the change was made";
+    }
+    const ConfigTarget t   = resolve_target(args, true);
+    Tab*               tab = wxGetApp().get_tab(type);
+    if (tab == nullptr)
+        return "The settings tab is not available";
+    const RevertPlan plan = plan_revert(change, [&t](const SettingsChange::Value& value) { return config_value(*t.config, value.key); });
+    // The nozzle flow types go through the sidebar's cards; every preset has every other setting.
+    std::vector<std::pair<std::string, std::string>> flow_types, values;
+    for (const SettingsChange::Value& value : plan.writes)
+        if (value.before)
+            (value.key == "nozzle_volume_type" ? flow_types : values).emplace_back(value.key, *value.before);
+    if (!flow_types.empty())
+        pick_nozzles(nozzle_picks(flow_types, *t.config), false);
+    if (!values.empty())
+        tab->apply_preset_config_values(values);
+    conflicts = plan.conflicts;
+    return {};
+}
+
+// As revert_preset_change(), for what an object, a part or a height range sets of its own. The caller takes the snapshot.
+std::string revert_target_change(const SettingsChange& change, json& conflicts)
+{
+    Plater&          plater  = ui_plater();
+    ModelObjectPtrs& objects = plater.model().objects;
+    const auto       found   = std::find_if(objects.begin(), objects.end(), [&change](const ModelObject* o) { return o->id().id == change.object_id; });
+    if (found == objects.end())
+        return "The object \"" + change.name + "\" is not in the project now";
+    ModelObject& object  = **found;
+    const auto   part_of = [&object](std::size_t id) -> ModelVolume* {
+        const auto volume = std::find_if(object.volumes.begin(), object.volumes.end(), [id](const ModelVolume* v) { return v->id().id == id; });
+        return volume == object.volumes.end() ? nullptr : *volume;
+    };
+    ModelVolume* part = change.part_id != 0 ? part_of(change.part_id) : nullptr;
+    if (change.part_id != 0 && part == nullptr)
+        return "The part \"" + change.name + "\" is not in the project now";
+    ModelConfig*                target = part != nullptr ? static_cast<ModelConfig*>(&part->config) : static_cast<ModelConfig*>(&object.config);
+    const t_layer_height_range* range  = nullptr;
+    if (change.target == "height_range") {
+        const auto entry = std::find_if(object.layer_config_ranges.begin(), object.layer_config_ranges.end(), [&change](const auto& r) {
+            return std::abs(r.first.first - change.min_z) < EPSILON && std::abs(r.first.second - change.max_z) < EPSILON;
+        });
+        if (entry == object.layer_config_ranges.end())
+            return "The object \"" + change.name + "\" has no height range " + height_range_text({change.min_z, change.max_z}) + " now";
+        range  = &entry->first;
+        target = &entry->second;
+    }
+    // Where a value is; none for a part that is gone, which has nothing to put back.
+    const auto holder = [&](const SettingsChange::Value& value) -> ModelConfig* {
+        if (value.owner == 0)
+            return target;
+        if (value.owner == change.object_id)
+            return &object.config;
+        ModelVolume* volume = part_of(value.owner);
+        return volume != nullptr ? &volume->config : nullptr;
+    };
+    const RevertPlan plan = plan_revert(change, [&holder](const SettingsChange::Value& value) {
+        const ModelConfig* config = holder(value);
+        return config != nullptr ? config_value(config->get(), value.key) : value.before;
+    });
+    DynamicPrintConfig parsed;
+    for (const SettingsChange::Value& value : plan.writes)
+        if (value.before) {
+            parsed.set_deserialize_strict(value.key, *value.before);
+            if (value.key == "extruder" && parsed.opt_int("extruder") > wxGetApp().filaments_cnt())
+                return "Filament " + *value.before + ", which it had, is not in the project now";
+        }
+    if (plan.writes.empty())
+        return {};
+
+    plater.take_snapshot("Revert object settings");
+    bool filament = false;
+    for (const SettingsChange::Value& value : plan.writes) {
+        ModelConfig& config = *holder(value);
+        filament            = filament || value.key == "extruder";
+        if (value.before) {
+            parsed.set_deserialize_strict(value.key, *value.before);
+            config.set_key_value(value.key, parsed.option(value.key)->clone());
+        } else if (range != nullptr && value.key == "extruder") {
+            config.set_key_value("extruder", new ConfigOptionInt(0)); // its row reads the object's as this
+        } else {
+            config.erase(value.key);
+        }
+    }
+    ObjectList& list = *wxGetApp().obj_list();
+    list.object_config_options_changed(ObjectVolumeID{&object, part}, range);
+    if (filament)
+        list.update_filament_values_for_items(std::size_t(wxGetApp().filaments_cnt()));
+    plater.changed_object(int(found - objects.begin()));
+    plater.update();
+    conflicts = plan.conflicts;
+    return {};
+}
+
+// change_revert and change_revert_all: reverts the changes `ids`, in that order, as one undo step for the objects'. One
+// that cannot be reverted is skipped with the reason, and the others are reverted all the same. UI thread.
+json revert_changes(ChangeLog& log, const std::vector<uint64_t>& ids)
+{
+    Plater::SingleSnapshot single(&ui_plater());
+    json out{{"reverted", json::array()}, {"conflicts", json::array()}, {"skipped", json::array()}};
+    for (const uint64_t id : ids) {
+        const SettingsChange* logged = log.find(id);
+        if (logged == nullptr)
+            continue;
+        const SettingsChange change = *logged; // a dialog its settings open can let the log change meanwhile
+        json                 conflicts = json::array();
+        std::string          why;
+        try {
+            why = change.target == "global" ? revert_preset_change(change, conflicts) : revert_target_change(change, conflicts);
+        } catch (const std::exception& e) {
+            why = e.what();
+        }
+        if (!why.empty()) {
+            out["skipped"].push_back({{"change_id", id}, {"reason", why}});
+            continue;
+        }
+        log.mark_reverted(id);
+        out["reverted"].push_back(id);
+        out["conflicts"].insert(out["conflicts"].end(), conflicts.begin(), conflicts.end());
+    }
+    return out;
+}
+
+// The changes automation made in the open project; none while nothing has started the runtime. UI thread.
+ChangeLog* change_log()
+{
+    AutomationRuntime* runtime = wxGetApp().automation_if_started();
+    return runtime != nullptr ? &runtime->changes() : nullptr;
+}
+
 // The first entry of a preset's string vector `key` ("" without one): a filament's vendor or type.
 std::string first_value(const Preset& preset, const char* key)
 {
@@ -2525,7 +2669,8 @@ void register_preset_tools(CommandCatalog& catalog)
         "together, so nothing changes if one is invalid; a key of another type is refused with that type named. Reply: "
         "`applied`, and `changed`, every setting the call changed, including those the app adjusted in turn. An object's or "
         "part's change is one undo step; a preset's is not in the undo history. Spiral vase and a few others confirm their "
-        "adjustments in a dialog (`blocked_by_dialog`).\n"
+        "adjustments in a dialog (`blocked_by_dialog`). `change_list` lists the calls' changes, which `change_revert` puts "
+        "back.\n"
         "- Target global: a null value takes a key back to its saved value, or with `reset_to` parent to the parent's; "
         "`reset_all` first discards every unsaved change, as the tab's undo button does (reply: `reverted`). A per-variant "
         "value (`settings_get` `meta.variants`) takes one value for the entries in use (`meta.active`), `{index, value}` "
@@ -2721,6 +2866,69 @@ void register_preset_tools(CommandCatalog& catalog)
             settle(ctx);
             return ToolResult::ok(result);
         })));
+
+    // ---- What settings_set changed, and putting it back ----
+    catalog.add(inspect_tool(
+        "change_list", L("List settings changes"),
+        "The changes `settings_set` calls made to presets, objects, parts and height ranges since the project was opened, newest "
+        "first: those that `change_revert` can still put back, and those it can't, with the reason. A person's own changes "
+        "are not listed, nor are those of other commands. Each item: `change_id`, time_ms, target, name, type or the "
+        "object's ids, values (key, before, after; null is no value of its own), revertible, reason.",
+        object_schema({{"include_reverted", prop("boolean", "Also those reverted already.")},
+                       {"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 500}, {"description", "Default 50."}}},
+                       {"offset", {{"type", "integer"}, {"minimum", 0}}}}),
+        [](const json& args, ToolContext& ctx) {
+            return ToolResult::ok(ctx.run_ui([&args] {
+                json items = json::array();
+                if (const ChangeLog* log = change_log(); log != nullptr)
+                    for (auto change = log->changes().rbegin(); change != log->changes().rend(); ++change)
+                        if (!change->reverted || arg_bool(args, "include_reverted", false))
+                            items.push_back(change_json(*change));
+                return page(items, args, 50);
+            }));
+        }));
+
+    const std::string reverts = "A value changed since, by a person or by a later call, is overwritten too and listed in "
+                                "`conflicts` (set, found, restored). Objects' and parts' changes are one undo step; a preset's is "
+                                "left unsaved in the preset, and is not in the undo history. Reply: `reverted` (the ids), "
+                                "`conflicts`, `skipped` (with the reason: the preset is not the one being edited, the object is gone).";
+    catalog.add(mutate_tool(
+        "change_revert", L("Revert a settings change"),
+        "Put the settings one `settings_set` call changed back to what they were before it. " + reverts,
+        object_schema({{"change_id", {{"type", "integer"}, {"minimum", 1}, {"description", "The change, from `change_list`."}}}}, {"change_id"}),
+        [](const json& args, ToolContext& ctx) {
+            const uint64_t id     = args.at("change_id").get<uint64_t>();
+            json           result = ctx.run_ui([id]() -> json {
+                ui_plater();
+                ChangeLog*            log    = change_log();
+                const SettingsChange* change = log != nullptr ? log->find(id) : nullptr;
+                if (change == nullptr)
+                    throw ToolFailure("No change " + std::to_string(id) + " (see change_list)");
+                if (change->reverted)
+                    throw ToolFailure("The change " + std::to_string(id) + " is reverted already");
+                if (!change->irreversible.empty())
+                    throw ToolFailure("The change " + std::to_string(id) + " can't be reverted. " + change->irreversible);
+                return revert_changes(*log, {id});
+            });
+            settle(ctx);
+            return ToolResult::ok(result);
+        }));
+    catalog.add(mutate_tool(
+        "change_revert_all", L("Revert all settings changes"),
+        "Put back every change `change_list` lists as revertible, newest first, so that the settings end as they were before "
+        "the first one. " + reverts,
+        object_schema({}),
+        [](const json&, ToolContext& ctx) {
+            json result = ctx.run_ui([]() -> json {
+                ui_plater();
+                ChangeLog* log = change_log();
+                if (log == nullptr)
+                    return {{"reverted", json::array()}, {"conflicts", json::array()}, {"skipped", json::array()}};
+                return revert_changes(*log, log->revertible());
+            });
+            settle(ctx);
+            return ToolResult::ok(result);
+        }));
 
     // ---- The presets and settings commands made from menu items ----
     using NativeCommands::action;

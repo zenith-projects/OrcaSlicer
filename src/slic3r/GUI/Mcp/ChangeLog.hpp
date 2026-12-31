@@ -74,6 +74,8 @@ public:
     const std::deque<SettingsChange>& changes() const { return m_changes; }
     // The changes that can still be reverted, newest first: the order to revert them all in.
     std::vector<uint64_t> revertible() const;
+    // The next change of each value it set then starts from the value put back, so that reverting that one too does not
+    // bring back a value this change had set.
     void mark_reverted(uint64_t id);
     // Another project was opened: its objects are others, and the changes before it are done with.
     void clear();

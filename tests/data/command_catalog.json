@@ -5708,7 +5708,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Change settings as typing them into their settings tab would: a type's preset (target global, the default), or the overrides of an object, a part or a height range. Values are strings in OrcaSlicer's format (\"15%\", \"0.2\", \"1,2\") or JSON numbers, booleans and arrays (a point as `[x, y]`). All are parsed strictly first and applied together, so nothing changes if one is invalid; a key of another type is refused with that type named. Reply: `applied`, and `changed`, every setting the call changed, including those the app adjusted in turn. An object's or part's change is one undo step; a preset's is not in the undo history. Spiral vase and a few others confirm their adjustments in a dialog (`blocked_by_dialog`).\n- Target global: a null value takes a key back to its saved value, or with `reset_to` parent to the parent's; `reset_all` first discards every unsaved change, as the tab's undo button does (reply: `reverted`). A per-variant value (`settings_get` `meta.variants`) takes one value for the entries in use (`meta.active`), `{index, value}` for one entry, or an array of all.\n- Type printer: `extruders_count` goes alone, as the Printer settings' Extruders field sets it; `nozzle_volume_type` sets each extruder's nozzle flow type as its sidebar card does. A `nozzle_diameter` of another variant of the printer model selects that variant's preset, as the sidebar's nozzle diameter does, with only `nozzle_volume_type` beside it (other keys go in a second call); a flow type the new preset's nozzle card does not offer is refused with those it does. The switch asks about the printer's unsaved changes (`blocked_by_dialog`) unless `reset_all` discards them first, which stays if the switch is not made.\n- Target object, part or `height_range`: overrides of the keys its row offers in Prepare (`settings_list` type object or region), and `extruder`; a key it does not take is refused with where it is set. null removes one; a height range keeps its `layer_height`, checked against the printer's layer heights for the range's filament. `extruder` is the target's filament (1-based; 0 or null for Default, the object's), set as the Change Filament menu does. The reply names the target.\n`plate_set_settings` changes a plate's settings and `project_set_settings` the project's own. `preferences_set` changes the app's preferences; those it refuses (`preferences_get` marks them) change in the Preferences dialog: `window_open {\"window\": \"preferences\", \"tab\": \"<tab>\", \"key\": \"<key>\"}`, then `widget_set_value {\"target\": {\"name\": \"<key>\", \"within\": \"Preferences\"}, \"value\": ...}`.",
+   "description": "Change settings as typing them into their settings tab would: a type's preset (target global, the default), or the overrides of an object, a part or a height range. Values are strings in OrcaSlicer's format (\"15%\", \"0.2\", \"1,2\") or JSON numbers, booleans and arrays (a point as `[x, y]`). All are parsed strictly first and applied together, so nothing changes if one is invalid; a key of another type is refused with that type named. Reply: `applied`, and `changed`, every setting the call changed, including those the app adjusted in turn. An object's or part's change is one undo step; a preset's is not in the undo history. Spiral vase and a few others confirm their adjustments in a dialog (`blocked_by_dialog`). `change_list` lists the calls' changes, which `change_revert` puts back.\n- Target global: a null value takes a key back to its saved value, or with `reset_to` parent to the parent's; `reset_all` first discards every unsaved change, as the tab's undo button does (reply: `reverted`). A per-variant value (`settings_get` `meta.variants`) takes one value for the entries in use (`meta.active`), `{index, value}` for one entry, or an array of all.\n- Type printer: `extruders_count` goes alone, as the Printer settings' Extruders field sets it; `nozzle_volume_type` sets each extruder's nozzle flow type as its sidebar card does. A `nozzle_diameter` of another variant of the printer model selects that variant's preset, as the sidebar's nozzle diameter does, with only `nozzle_volume_type` beside it (other keys go in a second call); a flow type the new preset's nozzle card does not offer is refused with those it does. The switch asks about the printer's unsaved changes (`blocked_by_dialog`) unless `reset_all` discards them first, which stays if the switch is not made.\n- Target object, part or `height_range`: overrides of the keys its row offers in Prepare (`settings_list` type object or region), and `extruder`; a key it does not take is refused with where it is set. null removes one; a height range keeps its `layer_height`, checked against the printer's layer heights for the range's filament. `extruder` is the target's filament (1-based; 0 or null for Default, the object's), set as the Change Filament menu does. The reply names the target.\n`plate_set_settings` changes a plate's settings and `project_set_settings` the project's own. `preferences_set` changes the app's preferences; those it refuses (`preferences_get` marks them) change in the Preferences dialog: `window_open {\"window\": \"preferences\", \"tab\": \"<tab>\", \"key\": \"<key>\"}`, then `widget_set_value {\"target\": {\"name\": \"<key>\", \"within\": \"Preferences\"}, \"value\": ...}`.",
    "destructive": false,
    "group": "Presets and settings",
    "guard": "mutate",
@@ -5796,6 +5796,90 @@
    "operations": [],
    "read_only": false,
    "title": "Change settings"
+  },
+  {
+   "completion": "immediate",
+   "description": "The changes `settings_set` calls made to presets, objects, parts and height ranges since the project was opened, newest first: those that `change_revert` can still put back, and those it can't, with the reason. A person's own changes are not listed, nor are those of other commands. Each item: `change_id`, time_ms, target, name, type or the object's ids, values (key, before, after; null is no value of its own), revertible, reason.",
+   "destructive": false,
+   "group": "Presets and settings",
+   "guard": "inspect",
+   "has_own_action": false,
+   "idempotent": true,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "include_reverted": {
+      "description": "Also those reverted already.",
+      "type": "boolean"
+     },
+     "limit": {
+      "description": "Default 50.",
+      "maximum": 500,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "offset": {
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "type": "object"
+   },
+   "key": "change_list",
+   "listed": true,
+   "open_world": false,
+   "operations": [],
+   "read_only": true,
+   "title": "List settings changes"
+  },
+  {
+   "completion": "immediate",
+   "description": "Put the settings one `settings_set` call changed back to what they were before it. A value changed since, by a person or by a later call, is overwritten too and listed in `conflicts` (set, found, restored). Objects' and parts' changes are one undo step; a preset's is left unsaved in the preset, and is not in the undo history. Reply: `reverted` (the ids), `conflicts`, `skipped` (with the reason: the preset is not the one being edited, the object is gone).",
+   "destructive": false,
+   "group": "Presets and settings",
+   "guard": "mutate",
+   "has_own_action": false,
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "change_id": {
+      "description": "The change, from `change_list`.",
+      "minimum": 1,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "change_id"
+    ],
+    "type": "object"
+   },
+   "key": "change_revert",
+   "listed": true,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Revert a settings change"
+  },
+  {
+   "completion": "immediate",
+   "description": "Put back every change `change_list` lists as revertible, newest first, so that the settings end as they were before the first one. A value changed since, by a person or by a later call, is overwritten too and listed in `conflicts` (set, found, restored). Objects' and parts' changes are one undo step; a preset's is left unsaved in the preset, and is not in the undo history. Reply: `reverted` (the ids), `conflicts`, `skipped` (with the reason: the preset is not the one being edited, the object is gone).",
+   "destructive": false,
+   "group": "Presets and settings",
+   "guard": "mutate",
+   "has_own_action": false,
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "change_revert_all",
+   "listed": true,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Revert all settings changes"
   },
   {
    "actions": [

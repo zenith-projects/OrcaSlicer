@@ -99,6 +99,36 @@ TEST_CASE("reverting everything, newest first, ends at the values before the fir
     CHECK(log.changes().size() == 2);
 }
 
+TEST_CASE("reverting an old change and then the rest ends at the values before the first change", "[ChangeLog]")
+{
+    ChangeLog      log;
+    const uint64_t old = log.add(preset_change({{"wall_loops", "2", "5"}}));
+    SettingsChange other = preset_change({{"wall_loops", "5", "9"}});
+    other.name           = "Another preset";
+    const uint64_t apart = log.add(std::move(other));
+    const uint64_t last  = log.add(preset_change({{"wall_loops", "5", "6"}}));
+    Settings       settings{{"wall_loops", "6"}};
+
+    write(settings, plan_on(settings, *log.find(old)));
+    log.mark_reverted(old);
+    CHECK(settings == Settings{{"wall_loops", "2"}});
+
+    const RevertPlan plan = plan_on(settings, *log.find(last));
+    CHECK(plan.writes.empty());
+    CHECK(plan.conflicts.empty());
+    // The same setting of another preset is another value.
+    CHECK(log.find(apart)->values.front().before == "5");
+}
+
+TEST_CASE("a change made over a person's edit still reverts to that edit", "[ChangeLog]")
+{
+    ChangeLog      log;
+    const uint64_t old  = log.add(preset_change({{"wall_loops", "2", "5"}}));
+    const uint64_t last = log.add(preset_change({{"wall_loops", "4", "6"}}));
+    log.mark_reverted(old);
+    CHECK(log.find(last)->values.front().before == "4");
+}
+
 TEST_CASE("a change that can't be reverted is listed with the reason and left out of a revert", "[ChangeLog]")
 {
     ChangeLog      log;
