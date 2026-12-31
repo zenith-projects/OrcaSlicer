@@ -23,6 +23,11 @@
 #include "libslic3r/Config.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "Plater.hpp"
+#include "HomePresetList.hpp"
+#include "ParamsDialog.hpp"
+#include "ParamsPanel.hpp"
+#include "Tab.hpp"
+#include "libslic3r/Preset.hpp"
 #include <wx/filefn.h>
 #include <wx/filename.h>
 #include <sstream>
@@ -83,6 +88,8 @@ static json home_page_strings()
         {"plugin_not_detected", _u8L("Bambu Network plug-in not detected. Click <a>here</a> to install it.")},
         {"log_out", _u8L("Log Out")},
         {"recent", _u8L("Recent")},
+        {"printer", _u8L("Printer")},
+        {"filament", _u8L("Filament")},
         {"new_project", _u8L("New Project")},
         {"create_new_project", _u8L("Create new project")},
         {"open_project", _u8L("Open Project")},
@@ -446,14 +453,87 @@ void WebViewPanel::apply_cloud_layout(bool cloud_on)
     if (!m_content_sizer)
         return;
 
-    // Cloud mode pins the homepage to the nav column width; otherwise it fills the panel.
+    // A side pane, cloud or preset settings, pins the homepage to the nav column width; otherwise it fills the panel.
+    const bool side_pane = cloud_on || preset_panel_hosted();
     if (m_browser) {
         if (wxSizerItem* item = m_content_sizer->GetItem(m_browser))
-            item->SetProportion(cloud_on ? 0 : 1);
+            item->SetProportion(side_pane ? 0 : 1);
         // kLeftNavWidth is in DIP: the web view's CSS px are DIP, so scale to physical pixels.
-        m_browser->SetMinSize(cloud_on ? m_browser->FromDIP(wxSize(kLeftNavWidth, -1)) : wxDefaultSize);
+        m_browser->SetMinSize(side_pane ? m_browser->FromDIP(wxSize(kLeftNavWidth, -1)) : wxDefaultSize);
     }
     Layout();
+}
+
+void WebViewPanel::show_preset_panel(Preset::Type type)
+{
+    ParamsDialog* dialog = wxGetApp().params_dialog();
+    Tab*          tab    = wxGetApp().get_tab(type);
+    if (dialog == nullptr || dialog->IsShown() || tab == nullptr || m_content_sizer == nullptr || m_hosted_preset_type == type)
+        return;
+
+    if (cloud_mode_active())
+        set_cloud_mode(false);
+
+    ParamsPanel* panel = dialog->panel();
+    if (preset_panel_hosted()) {
+        dialog->finish_edit();
+    } else {
+        dialog->GetSizer()->Detach(panel);
+        panel->Reparent(this);
+        if (m_preset_list == nullptr)
+            m_preset_list = new HomePresetList(this);
+        m_content_sizer->Add(m_preset_list, wxSizerFlags().Expand());
+        m_content_sizer->Add(panel, wxSizerFlags().Expand().Proportion(1));
+    }
+    m_hosted_preset_type = type;
+    for (Preset::Type hosted : {Preset::TYPE_PRINTER, Preset::TYPE_FILAMENT})
+        if (Tab* hosted_tab = wxGetApp().get_tab(hosted))
+            hosted_tab->set_hosted_in_home(true);
+
+    m_preset_list->Show();
+    panel->Show();
+    // The tab builds its page only while its panel counts as shown, which MainFrame::is_active_and_shown_tab()
+    // reads from m_hosted_preset_type.
+    tab->restore_last_select_item();
+    dialog->begin_edit();
+    m_preset_list->show_type(type);
+    wxGetApp().UpdateDarkUIWin(panel);
+    apply_cloud_layout(false);
+    m_preset_list->scroll_to_selected();
+    RunScript(manage_mode_script());
+}
+
+void WebViewPanel::release_preset_panel()
+{
+    if (!preset_panel_hosted())
+        return;
+    m_hosted_preset_type = Preset::TYPE_INVALID;
+
+    m_preset_list->pause();
+    m_preset_list->Hide();
+    m_content_sizer->Detach(m_preset_list);
+
+    ParamsDialog* dialog = wxGetApp().params_dialog();
+    ParamsPanel*  panel  = dialog->panel();
+    m_content_sizer->Detach(panel);
+    panel->Reparent(dialog);
+    dialog->GetSizer()->Add(panel, 1, wxEXPAND);
+    dialog->Layout();
+    for (Preset::Type hosted : {Preset::TYPE_PRINTER, Preset::TYPE_FILAMENT})
+        if (Tab* hosted_tab = wxGetApp().get_tab(hosted))
+            hosted_tab->set_hosted_in_home(false);
+    dialog->finish_edit();
+
+    apply_cloud_layout(cloud_mode_active());
+    RunScript(manage_mode_script());
+}
+
+// Tells the homepage which entry of its nav column is open.
+wxString WebViewPanel::manage_mode_script() const
+{
+    const char* mode = m_hosted_preset_type == Preset::TYPE_PRINTER  ? "printer" :
+                       m_hosted_preset_type == Preset::TYPE_FILAMENT ? "filament" : "";
+    return wxString::Format("SetManageMode('%s')", mode);
 }
 
 void WebViewPanel::load_cloud_url(const wxString& url)
@@ -546,6 +626,7 @@ void WebViewPanel::cloud_signed_out(const wxString& signout_url)
 void WebViewPanel::set_cloud_mode(bool on, const wxString& url, const wxString& page_url)
 {
     if (on) {
+        release_preset_panel();
         // load_cloud_url records the origin from whatever it loads, including the plain cloud
         // fallback used when `url` is empty.
         if (!m_cloud_browser) {
@@ -1017,6 +1098,8 @@ void WebViewPanel::OnDocumentLoaded(wxWebViewEvent& evt)
     // A reloaded homepage loses its cloud-mode class; restore it if the pane is open.
     if (m_cloud_browser && m_cloud_browser->IsShown())
         RunScript("SetCloudMode(true)");
+    else if (preset_panel_hosted())
+        RunScript(manage_mode_script());
     UpdateState();
     SendCloudProvidersInfo();
 }

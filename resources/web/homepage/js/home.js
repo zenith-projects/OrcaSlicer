@@ -135,11 +135,8 @@ function HandleStudio( pVal )
       $("#BambuCloudSection").hide();
     }
 
-    if (providers.indexOf("orca") >= 0) {
-      $("#LeftBoard").show();
-    } else {
-      $("#LeftBoard").hide();
-    }
+    // The nav column also leads to the printers and filaments, so it stays without OrcaCloud.
+    $(".BtnItem[menu='orca_cloud']").toggle(providers.indexOf("orca") >= 0);
   } else if (strCmd == "network_plugin_installtip") {
     // Bambu Cloud is unreachable without the network plugin, so its row only carries the tip.
     let bMissing = pVal["show"] * 1 == 1;
@@ -182,8 +179,35 @@ function SetCloudMode( bOn )
 	}
 }
 
+/*---- The printers or filaments open as native panes beside this page, like OrcaCloud does
+      (WebViewPanel::show_preset_panel). `mode` is "printer", "filament" or "" for none. ----*/
+var m_ManageMode="";
+
+function SetManageMode( mode )
+{
+	if( m_ManageMode==mode )
+		return;
+
+	m_ManageMode=mode;
+	$("body").toggleClass("manage-mode", mode!="");
+
+	if( mode!="" || !m_CloudMode )
+	{
+		$(".BtnItem").removeClass("BtnItemSelected");
+		$(".BtnItem[menu='"+(mode!="" ? mode : "recent")+"']").addClass("BtnItemSelected");
+	}
+}
+
+function GotoManage( mode )
+{
+	SetCloudMode(false);
+	SetManageMode(mode);
+	SendSimpleCommand("homepage_manage_"+mode);
+}
+
 function GotoCloud()
 {
+	SetManageMode("");
 	SetCloudMode(true);
 	SendSimpleCommand("homepage_open_cloud");
 }
@@ -195,6 +219,11 @@ function GotoMenu( strMenu )
 	{
 		SetCloudMode(false);
 		SendSimpleCommand("homepage_close_cloud");
+	}
+	if( m_ManageMode!="" )
+	{
+		SetManageMode("");
+		SendSimpleCommand("homepage_close_manage");
 	}
 
 	let MenuList=$(".BtnItem");

@@ -5860,6 +5860,19 @@ std::string GUI_App::handle_web_request(std::string cmd)
                         home->set_cloud_mode(false);
                 });
             }
+            else if (command_str.compare("homepage_manage_printer") == 0 || command_str.compare("homepage_manage_filament") == 0) {
+                const Preset::Type type = command_str.compare("homepage_manage_printer") == 0 ? Preset::TYPE_PRINTER : Preset::TYPE_FILAMENT;
+                CallAfter([type]() {
+                    if (WebViewPanel* home = WebViewPanel::if_built())
+                        home->show_preset_panel(type);
+                });
+            }
+            else if (command_str.compare("homepage_close_manage") == 0) {
+                CallAfter([]() {
+                    if (WebViewPanel* home = WebViewPanel::if_built())
+                        home->release_preset_panel();
+                });
+            }
             else if (command_str.compare("get_recent_projects") == 0) {
                 if (mainframe) {
                     if (WebViewPanel* home = WebViewPanel::if_built()) {

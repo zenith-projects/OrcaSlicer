@@ -33,6 +33,7 @@
 #include "wx/textctrl.h"
 #include <wx/timer.h>
 #include "Lazy.hpp"
+#include "libslic3r/Preset.hpp"
 
 
 namespace Slic3r {
@@ -41,6 +42,8 @@ class NetworkAgent;
 
 namespace GUI {
 
+
+class HomePresetList;
 
 class WebViewPanel : public wxPanel, public LazyInstance<WebViewPanel>
 {
@@ -126,6 +129,13 @@ public:
     // True while the OrcaCloud pane exists and is visible.
     bool cloud_mode_active() const { return m_cloud_browser && m_cloud_browser->IsShown(); }
 
+    // Shows the user's printers (TYPE_PRINTER) or filaments (TYPE_FILAMENT) beside this homepage nav column, with
+    // the settings panel of ParamsDialog moved in here to edit the selected one.
+    void show_preset_panel(Preset::Type type);
+    // Gives the settings panel back to its dialog. No-op when it is not here.
+    void release_preset_panel();
+    bool preset_panel_hosted() const { return m_hosted_preset_type != Preset::TYPE_INVALID; }
+
     // Loads `url` in the cloud pane — the webview that owns the session handoff. Raw LoadURL (no
     // wxURI re-serialisation) so the Complete URL's #fragment stays intact; never logged.
     void load_cloud_url(const wxString& url);
@@ -163,6 +173,10 @@ private:
     wxBoxSizer* m_content_sizer{nullptr};
     wxString m_home_url;
     bool m_reset_on_show{false};
+    wxString manage_mode_script() const;
+    // The presets being managed here; TYPE_INVALID while the settings panel is in its dialog.
+    Preset::Type m_hosted_preset_type{Preset::TYPE_INVALID};
+    HomePresetList* m_preset_list{nullptr};
     // {web} origin (scheme://host[:port]) of the loaded pane. Set from every load, including the
     // plain cloud fallback, so navigation policy can keep {web} pages in the pane and send other
     // sites to the system browser.

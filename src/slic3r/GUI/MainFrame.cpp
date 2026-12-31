@@ -1424,6 +1424,9 @@ void MainFrame::shutdown()
     } else
         wxGetApp().stop_automation();
     m_idle.stop();
+    // The settings panel must die with its dialog, as when the home page never hosted it.
+    if (WebViewPanel* home = WebViewPanel::if_built())
+        home->release_preset_panel();
     if (ProjectPanel* project = ProjectPanel::if_built())
         project->shutdown();
     m_plugin_pages->shutdown();
@@ -2063,8 +2066,11 @@ bool MainFrame::is_active_and_shown_tab(wxPanel* panel)
 {
     if (panel == m_param_panel)
         panel = m_plater;
-    else
-        return m_param_dialog->IsShown();
+    else {
+        // The home page can host the settings panel of the dialog.
+        const WebViewPanel* home = WebViewPanel::if_built();
+        return m_param_dialog->IsShown() || (home != nullptr && home->preset_panel_hosted());
+    }
 
     if (m_tabpanel->GetCurrentPage() != panel)
         return false;

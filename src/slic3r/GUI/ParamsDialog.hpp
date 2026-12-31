@@ -36,6 +36,10 @@ public:
 
     void Popup();
 
+    // The start and the end of editing presets on panel(), whether it is shown here or hosted on the home page.
+    void begin_edit();
+    void finish_edit();
+
     void set_editing_filament_id(std::string id) { m_editing_filament_id = id; }
 
 protected:

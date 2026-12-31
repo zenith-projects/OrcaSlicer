@@ -4,6 +4,7 @@
 #include "MainFrame.hpp"
 #include "Plater.hpp"
 #include "Tab.hpp"
+#include "WebViewDialog.hpp"
 
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "libslic3r/Preset.hpp"
@@ -87,35 +88,20 @@ ParamsDialog::ParamsDialog(wxWindow * parent)
         }
 
         Hide();
-        if (tab && tab->type() == Preset::TYPE_PRINTER) {
-            // Normalize only after the dialog closes, when the final capability is known.
-            auto &preset_bundle = *wxGetApp().preset_bundle;
-            const bool supports_multiple_bed_types = preset_bundle.is_bbl_vendor() ||
-                preset_bundle.printers.get_edited_preset().config.opt_bool("support_multi_bed_types");
-            if (m_initial_multi_bed_types != supports_multiple_bed_types)
-                wxGetApp().plater()->normalize_bed_types(true);
-        }
-
-        if (!m_editing_filament_id.empty()) {
-            Filamentinformation *filament_info = new Filamentinformation();
-            filament_info->filament_id        = m_editing_filament_id;
-            wxQueueEvent(wxGetApp().plater(), new SimpleEvent(EVT_MODIFY_FILAMENT, filament_info));
-            m_editing_filament_id.clear();
-        }
 #endif
-        wxGetApp().sidebar().finish_param_edit();
+        finish_edit();
     });
 }
 
-void ParamsDialog::Popup()
+void ParamsDialog::begin_edit()
 {
-    wxGetApp().UpdateDlgDarkUI(this);
-    Center();
     if (m_panel && m_panel->get_current_tab()) {
         bool just_edit = false;
         if (!m_editing_filament_id.empty()) just_edit = true;
         auto *tab = dynamic_cast<Tab *>(m_panel->get_current_tab());
         tab->set_just_edit(just_edit);
+        // ParamsPanel sets the title only for a tab activated in this dialog, not on the home page.
+        SetTitle(tab->type() == Preset::TYPE_FILAMENT ? _L("Material settings") : _L("Printer settings"));
         if (tab->type() == Preset::TYPE_PRINTER) {
             // Remember the initial capability and compare it when the dialog closes.
             // Bambu profiles support multiple bed types even when this option is unset.
@@ -124,6 +110,36 @@ void ParamsDialog::Popup()
                 preset_bundle.printers.get_edited_preset().config.opt_bool("support_multi_bed_types");
         }
     }
+}
+
+void ParamsDialog::finish_edit()
+{
+    auto *tab = dynamic_cast<Tab *>(m_panel->get_current_tab());
+    if (tab && tab->type() == Preset::TYPE_PRINTER) {
+        // Normalize only after the dialog closes, when the final capability is known.
+        auto &preset_bundle = *wxGetApp().preset_bundle;
+        const bool supports_multiple_bed_types = preset_bundle.is_bbl_vendor() ||
+            preset_bundle.printers.get_edited_preset().config.opt_bool("support_multi_bed_types");
+        if (m_initial_multi_bed_types != supports_multiple_bed_types)
+            wxGetApp().plater()->normalize_bed_types(true);
+    }
+
+    if (!m_editing_filament_id.empty()) {
+        Filamentinformation *filament_info = new Filamentinformation();
+        filament_info->filament_id        = m_editing_filament_id;
+        wxQueueEvent(wxGetApp().plater(), new SimpleEvent(EVT_MODIFY_FILAMENT, filament_info));
+        m_editing_filament_id.clear();
+    }
+    wxGetApp().sidebar().finish_param_edit();
+}
+
+void ParamsDialog::Popup()
+{
+    if (WebViewPanel *home = WebViewPanel::if_built())
+        home->release_preset_panel();
+    wxGetApp().UpdateDlgDarkUI(this);
+    Center();
+    begin_edit();
 #ifdef __APPLE__
     // The disabler starts a modal session, which raises this window to the modal level. Created before Show() orders
     // the window in, it makes wx record that level as the window's own and restore it on every activation of the

@@ -598,9 +598,9 @@ void Tab::create_preset_tab()
 
     m_search_input->Bind(wxCUSTOMEVT_EXIT_SEARCH, [this](wxCommandEvent &) {
          Freeze();
-        if (m_presets_choice) m_presets_choice->Show();
+        if (m_presets_choice) m_presets_choice->Show(!m_hosted_in_home);
 
-        m_btn_save_preset->Show();
+        m_btn_save_preset->Show(!m_hosted_in_home);
         m_undo_btn->Show();          // ORCA: fixes revert preset button visible while search box focused
         m_btn_search->Show();
         m_search_item->Hide();
@@ -8093,14 +8093,25 @@ void Tab::rebuild_page_tree()
     }
 }
 
+void Tab::set_hosted_in_home(bool hosted)
+{
+    m_hosted_in_home = hosted;
+    if (m_presets_choice)
+        m_presets_choice->Show(!hosted && !m_searching);
+    m_btn_save_preset->Show(!hosted && !m_searching);
+    update_btns_enabling();
+    m_top_panel->Layout();
+}
+
 void Tab::update_btns_enabling()
 {
     // we can delete any preset from the physical printer
     // and any user preset
     const Preset& preset = m_presets->get_edited_preset();
     if (m_btn_delete_preset) {
-        const bool can_delete = (m_type == Preset::TYPE_PRINTER && m_preset_bundle->physical_printers.has_selection())
-                                || preset.can_overwrite();
+        const bool can_delete = !m_hosted_in_home &&
+                                ((m_type == Preset::TYPE_PRINTER && m_preset_bundle->physical_printers.has_selection())
+                                 || preset.can_overwrite());
         // A hidden button has no room in the sizer until the toolbar is laid out again.
         if (m_btn_delete_preset->Show(can_delete && !m_searching))
             m_top_panel->Layout();

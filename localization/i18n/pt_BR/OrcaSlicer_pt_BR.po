@@ -37311,3 +37311,17 @@ msgstr "Informações e preço"
 # AI Translated
 msgid "Filament properties"
 msgstr "Propriedades do filamento"
+
+# AI Translated
+#, boost-format
+msgid "%1% / kg"
+msgstr "%1% / kg"
+
+# AI Translated
+#, boost-format
+msgid "%1% mm nozzle"
+msgstr "Bico de %1% mm"
+
+# AI Translated
+msgid "Nothing found"
+msgstr "Nada encontrado"
