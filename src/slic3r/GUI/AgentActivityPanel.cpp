@@ -2,6 +2,7 @@
 
 #include "ActionReplayDialog.hpp"
 #include "CommandCatalog.hpp"
+#include "CommandTypes.hpp"
 #include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
