@@ -11,6 +11,7 @@
 #include "format.hpp"
 #include "Mcp/ActivityLog.hpp"
 #include "Mcp/AutomationRuntime.hpp"
+#include "Mcp/ChangeLog.hpp"
 #include "Mcp/McpPaths.hpp"
 #include "Mcp/McpReplay.hpp"
 #include "Mcp/McpReplaySummary.hpp"
@@ -19,12 +20,14 @@
 #include "Mcp/WindowNames.hpp"
 #include "Widgets/WebView.hpp"
 #include "Widgets/WebViewHostDialog.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
 #include "slic3r/plugin/PluginDescriptor.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
 
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
+#include <boost/log/trivial.hpp>
 #include <boost/system/error_code.hpp>
 #include <wx/app.h>
 #include <wx/clipbrd.h>
@@ -46,6 +49,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <exception>
 #include <memory>
 #include <string>
@@ -146,6 +150,20 @@ json page_strings()
         // TRN Agent Activity pane: in place of a response that repeats an earlier call's result the pane can't mask.
         {"withheld", _u8L("Can't be shown: it repeats a call whose record the pane no longer has.")},
         {"show_in_folder", _u8L("Show in folder")},
+        // TRN Agent Activity pane: the heading of the settings automation changed. %s is how many changes can be reverted.
+        {"settings_changed", _u8L("Settings changed: %s")},
+        // TRN Agent Activity pane: a button that puts back every setting automation changed in the project.
+        {"revert_all", _u8L("Revert all")},
+        // TRN Agent Activity pane: a button that puts back the settings one call changed.
+        {"revert", _u8L("Revert")},
+        // TRN Agent Activity pane: a settings change that was put back.
+        {"reverted", _u8L("Reverted")},
+        // TRN Agent Activity pane: a settings change that can't be put back; the tooltip says why.
+        {"not_revertible", _u8L("Can't be reverted")},
+        // TRN Agent Activity pane: in place of a setting's value where an object or a part has none of its own.
+        {"not_set", _u8L("not set")},
+        // TRN Agent Activity pane: how many more settings a change holds than are shown. %s is their number.
+        {"more_settings", _u8L("More settings: %s")},
     };
     strings.update(flag_strings());
     return strings;
@@ -176,6 +194,27 @@ std::string source_label(const json& entry)
     }
     // TRN Agent Activity pane: automation whose source the app doesn't know.
     return _u8L("Automation");
+}
+
+// The label a setting has in the UI's language.
+std::string setting_label(const std::string& key)
+{
+    const ConfigOptionDef* def   = print_config_def.get(key);
+    const std::string      label = def == nullptr ? std::string() : def->full_label.empty() ? def->label : def->full_label;
+    return label.empty() ? key : _u8L(label);
+}
+
+// A settings change as the page lists it: its values with their settings' labels.
+json page_change(const Mcp::SettingsChange& change)
+{
+    json out = Mcp::change_json(change);
+    for (json& value : out["values"])
+        value["label"] = setting_label(Mcp::arg_string(value, "key"));
+    if (change.target == "global")
+        out["type_label"] = change.type == "printer"  ? _u8L("Printer") :
+                            change.type == "filament" ? _u8L("Filament") :
+                                                        _u8L("Process");
+    return out;
 }
 
 // The first line of `text`, shortened.
@@ -256,6 +295,7 @@ AgentActivityPanel::~AgentActivityPanel()
     if (Mcp::AutomationRuntime* runtime = wxGetApp().automation_if_started()) {
         runtime->activity().set_recording(false);
         runtime->set_activity_listener({});
+        runtime->changes().set_listener({});
     }
 }
 
@@ -290,6 +330,12 @@ void AgentActivityPanel::show()
     runtime->set_activity_listener([this, alive = m_alive] {
         if (alive->load())
             changed();
+    });
+    runtime->changes().set_listener([this, alive = m_alive] {
+        if (!alive->load())
+            return;
+        m_changes_stale = true;
+        changed();
     });
     set_wanted(true);
     // Docked, the pane shows on Prepare and Preview only; floated, on every tab.
@@ -348,6 +394,11 @@ void AgentActivityPanel::handle(const json& payload)
     } else if (command == "clear") {
         if (Mcp::AutomationRuntime* runtime = wxGetApp().automation_if_started())
             runtime->activity().clear();
+    } else if (command == "revert") {
+        if (const auto id = payload.find("change_id"); id != payload.end() && id->is_number_unsigned())
+            revert("change_revert", {{"change_id", *id}});
+    } else if (command == "revert_all") {
+        revert("change_revert_all", json::object());
     } else if (command == "copy") {
         if (wxTheClipboard->Open()) {
             wxTheClipboard->SetData(new wxTextDataObject(wxString::FromUTF8(Mcp::arg_string(payload, "text"))));
@@ -369,6 +420,52 @@ void AgentActivityPanel::handle(const json& payload)
         else
             desktop_open_any_folder(Mcp::path_to_utf8(Mcp::path_from_utf8(path).parent_path()));
     }
+}
+
+void AgentActivityPanel::revert(const std::string& tool, const json& args)
+{
+    Mcp::AutomationRuntime*                    runtime = wxGetApp().automation_if_started();
+    const std::shared_ptr<const NativeCommand> command = NativeCommands::instance().lookup(tool);
+    if (runtime == nullptr || command == nullptr)
+        return;
+    // A job, as an agent's call is: it waits for no dialog on this event, and is refused while a slice holds the project.
+    // Its reply is worded on the UI thread, where translations are read.
+    runtime->core().submit(*command, args, [this, alive = m_alive](const ToolResult& result) {
+        wxGetApp().CallAfter([this, alive, result] {
+            if (!alive->load())
+                return;
+            std::string notice;
+            std::string overwritten;
+            if (result.is_error) {
+                // Refused while a dialog is open or a job holds the project; the message is worded for an agent.
+                BOOST_LOG_TRIVIAL(info) << "Agent Activity: revert refused: " << result.message;
+                notice = _u8L("Nothing was reverted. Close any open dialog or wait for the current operation to finish, then try again.");
+            } else {
+                for (const json& skipped : result.data.value("skipped", json::array()))
+                    notice += (notice.empty() ? "" : "\n") + Mcp::arg_string(skipped, "reason");
+                for (const json& conflict : result.data.value("conflicts", json::array()))
+                    overwritten += (overwritten.empty() ? "" : ", ") + setting_label(Mcp::arg_string(conflict, "key"));
+            }
+            if (!overwritten.empty())
+                // TRN Agent Activity pane, after a revert: %1% lists the names of the settings that had been edited
+                // after the automation's change.
+                notice += (notice.empty() ? "" : "\n") + format(_u8L("Reverted over a later edit: %1%"), overwritten);
+            send_changes(notice);
+        });
+    });
+}
+
+void AgentActivityPanel::send_changes(const std::string& notice)
+{
+    Mcp::AutomationRuntime* runtime = wxGetApp().automation_if_started();
+    if (runtime == nullptr || m_pane == nullptr || !m_page_ready)
+        return;
+    m_changes_stale                               = false;
+    const std::deque<Mcp::SettingsChange>& logged = runtime->changes().changes();
+    json                                   changes = json::array();
+    for (auto change = logged.rbegin(); change != logged.rend(); ++change)
+        changes.push_back(page_change(*change));
+    m_pane->send({{"command", "changes"}, {"changes", std::move(changes)}, {"notice", notice}});
 }
 
 void AgentActivityPanel::changed()
@@ -401,6 +498,8 @@ void AgentActivityPanel::refresh()
     // The page holds nothing yet at version 0.
     const bool reset = m_version == 0 || changes.value("reset", false);
     m_version        = changes.value("version", uint64_t(0));
+    if (reset || m_changes_stale)
+        send_changes();
     json entries     = json::array();
     for (const json& entry : changes["entries"]) {
         // Wording runs on the UI thread, where an exception would end the app: an entry it fails on shows by its tool.

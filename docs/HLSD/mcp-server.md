@@ -499,7 +499,12 @@ plugin's identity, guarded and journaled as a change when the plugin declares on
 View › Agent Activity shows a dock pane that lists, live, every call automation makes in the app, reads included:
 an agent's, a replay's, a script's and a plugin's, with the dialogs auto-answer rules answered. A person's own picks
 are left out. Each call into the core names its origin, and `ActivityLog` (no wx) lists only while the pane is open.
-It masks what captions mask, and fails closed where masking can't be complete. The pane only watches.
+It masks what captions mask, and fails closed where masking can't be complete.
+
+Above the calls the pane lists the settings automation changed in the open project, from the runtime's `ChangeLog`,
+which records whether the pane is open or not. Revert and Revert all there run `change_revert` and
+`change_revert_all` (mcp-tools.md, Presets and settings) as jobs, under the guards an agent's call has. The pane does
+nothing else to the app.
 
 ## stdio bridge
 

@@ -133,6 +133,26 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--sr-accent);
   white-space: nowrap;
 }
 
+/* ---- the settings automation changed ---- */
+.btn:disabled, .link:disabled { opacity: 0.5; cursor: default; }
+.changes { flex: none; max-height: 45%; display: flex; flex-direction: column; border-bottom: 1px solid var(--sr-rule); }
+.changes-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; }
+.changes-toggle { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-weight: 600; color: var(--sr-fg); background: none; border: 0; padding: 0; cursor: pointer; }
+.changes-toggle svg { width: 10px; height: 10px; flex: none; }
+.changes-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.notice { flex: none; margin: 0 10px 6px; padding: 5px 8px; font-size: 12px; color: var(--sr-warn); background: var(--sr-warn-bg); border-radius: 4px; white-space: pre-line; overflow-wrap: anywhere; }
+.changes-list { list-style: none; margin: 0; padding: 0 10px 6px; overflow: auto; min-height: 0; }
+.change { padding: 5px 0; border-top: 1px solid var(--sr-rule); font-size: 12px; }
+.change-head { display: flex; align-items: baseline; gap: 10px; }
+.change-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.change-clock { margin-left: auto; color: var(--sr-muted); font-variant-numeric: tabular-nums; }
+.change-state { color: var(--sr-muted); white-space: nowrap; }
+.change-value { color: var(--sr-muted); overflow-wrap: anywhere; }
+.change-label { margin-right: 8px; }
+.change-arrow { margin: 0 5px; }
+.change-after { color: var(--sr-fg); }
+.change.is-reverted .change-name, .change.is-reverted .change-after { color: var(--sr-muted); text-decoration: line-through; }
+
 /* ---- the list ---- */
 .list-wrap { position: relative; flex: 1; min-height: 0; }
 .list { position: absolute; inset: 0; overflow: auto; }

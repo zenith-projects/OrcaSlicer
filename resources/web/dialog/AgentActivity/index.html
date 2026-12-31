@@ -29,6 +29,14 @@
       <input class="find" id="find" type="search" placeholder="Find a call" aria-label="Find a call" data-i18n-placeholder="find" data-i18n-aria-label="find" />
       <div class="status" id="status" aria-live="polite"></div>
     </div>
+    <section class="changes" id="changes" hidden>
+      <div class="changes-head">
+        <button type="button" class="changes-toggle" id="changes-toggle" aria-expanded="true" aria-controls="changes-list"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 3.5 5 6.5 8 3.5"/></svg><span id="changes-n"></span></button>
+        <button type="button" class="btn" id="revert-all" data-i18n="revert_all">Revert all</button>
+      </div>
+      <p class="notice" id="changes-notice" role="status" hidden></p>
+      <ul class="changes-list" id="changes-list"></ul>
+    </section>
     <div class="list-wrap">
       <div class="list" id="list">
         <p class="empty" id="empty"></p>

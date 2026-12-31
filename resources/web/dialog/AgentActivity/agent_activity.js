@@ -1,6 +1,7 @@
 // The Agent Activity pane's page. The host (AgentActivityPanel) sends the activity log's entries as they change, with
 // their titles, targets and source labels in the UI's language; this page draws them as a step rail, filters them, and
-// asks the host to clear the list or copy a request or response.
+// asks the host to clear the list, copy a request or response, or revert the settings automation changed, which it lists
+// above the calls.
 
 const M = AgentActivityModel;
 const MASK = "\u2022\u2022\u2022";
@@ -391,17 +392,78 @@ function tick() {
   }
 }
 
+// ---- the settings automation changed ------------------------------------------------------------------------------
+
+const SHOWN_VALUES = 4;  // of one change; the rest are counted
+
+function valueText(value) {
+  if (value === null) return M.tr("not_set", "not set");
+  return value.length > 60 ? value.slice(0, 60) + "\u2026" : value;
+}
+
+function changeRow(change) {
+  const row = el("li", "change" + (change.reverted ? " is-reverted" : ""));
+  const head = el("div", "change-head");
+  head.append(el("span", "change-name", (change.type_label ? change.type_label + ": " : "") + change.name),
+              el("span", "change-clock", M.clock(change.time_ms)));
+  if (change.reverted) head.append(el("span", "change-state", M.tr("reverted", "Reverted")));
+  else if (!change.revertible) {
+    const state = el("span", "change-state", M.tr("not_revertible", "Can't be reverted"));
+    state.title = change.reason || "";
+    head.append(state);
+  } else {
+    const revert = el("button", "link", M.tr("revert", "Revert"));
+    revert.type = "button";
+    revert.addEventListener("click", () => askRevert("revert", { change_id: change.change_id }));
+    head.append(revert);
+  }
+  row.append(head);
+  for (const value of change.values.slice(0, SHOWN_VALUES)) {
+    const line = el("div", "change-value");
+    line.title = value.key;
+    line.append(el("span", "change-label", value.label), el("span", "change-before", valueText(value.before)),
+                el("span", "change-arrow", "\u2192"), el("span", "change-after", valueText(value.after)));
+    row.append(line);
+  }
+  if (change.values.length > SHOWN_VALUES)
+    row.append(el("div", "change-value", M.tr("more_settings", "More settings: %s", change.values.length - SHOWN_VALUES)));
+  return row;
+}
+
+// The host answers each revert with the changes, which draws the buttons again.
+function askRevert(command, extra) {
+  document.querySelectorAll("#changes button.link, #revert-all").forEach((b) => { b.disabled = true; });
+  send(command, extra);
+}
+
+function onChanges(msg) {
+  const left = msg.changes.filter((c) => !c.reverted && c.revertible).length;
+  $("changes").hidden = !msg.changes.length;
+  $("changes-n").textContent = M.tr("settings_changed", "Settings changed: %s", left);
+  $("revert-all").disabled = !left;
+  $("changes-notice").hidden = !msg.notice;
+  $("changes-notice").textContent = msg.notice || "";
+  $("changes-list").replaceChildren(...msg.changes.map(changeRow));
+}
+
 // ---- host messages ------------------------------------------------------------------------------------------------
 
 function HandleStudio(msg) {
   switch (msg.command) {
   case "entries": onEntries(msg); break;
+  case "changes": onChanges(msg); break;
   }
 }
 
 function OnInit() {
   TranslatePage();
   $("clear").addEventListener("click", () => send("clear"));
+  $("revert-all").addEventListener("click", () => askRevert("revert_all"));
+  $("changes-toggle").addEventListener("click", () => {
+    const list = $("changes-list");
+    list.hidden = !list.hidden;
+    $("changes-toggle").setAttribute("aria-expanded", String(!list.hidden));
+  });
   document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => setShow(b.dataset.show)));
   $("src-btn").addEventListener("click", (e) => {
     e.stopPropagation();

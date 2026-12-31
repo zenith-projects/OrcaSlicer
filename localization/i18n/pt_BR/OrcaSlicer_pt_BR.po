@@ -37337,3 +37337,42 @@ msgstr "Reverter uma alteração de configurações"
 # AI Translated
 msgid "Revert all settings changes"
 msgstr "Reverter todas as alterações de configurações"
+
+# AI Translated
+#, boost-format
+msgid "Reverted over a later edit: %1%"
+msgstr "Revertido por cima de uma edição posterior: %1%"
+
+# AI Translated
+#, c-format
+msgid "Settings changed: %s"
+msgstr "Configurações alteradas: %s"
+
+# AI Translated
+msgid "Revert all"
+msgstr "Reverter tudo"
+
+# AI Translated
+msgid "Revert"
+msgstr "Reverter"
+
+# AI Translated
+msgid "Reverted"
+msgstr "Revertida"
+
+# AI Translated
+msgid "Can't be reverted"
+msgstr "Não pode ser revertida"
+
+# AI Translated
+msgid "not set"
+msgstr "não definido"
+
+# AI Translated
+#, c-format
+msgid "More settings: %s"
+msgstr "Mais configurações: %s"
+
+# AI Translated
+msgid "Nothing was reverted. Close any open dialog or wait for the current operation to finish, then try again."
+msgstr "Nada foi revertido. Feche o diálogo aberto ou espere a operação atual terminar e tente de novo."

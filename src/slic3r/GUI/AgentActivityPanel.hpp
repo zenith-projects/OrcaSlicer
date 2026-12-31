@@ -19,7 +19,8 @@ class AgentActivityPane;
 // whose page (resources/web/dialog/AgentActivity) lists, live, what automation does in the app while the pane is open:
 // the automation runtime's activity log (Mcp::ActivityLog), which records while the person has the pane open, with each
 // call's title and target worded as the recording captions word them. It opens only when the person opens it, from View
-// > Agent Activity or its Speed Dial action, and it only watches. One per app, owned by GUI_App, so it outlives the
+// > Agent Activity or its Speed Dial action. Above the calls it lists the settings automation changed in the open project
+// (Mcp::ChangeLog), those from before it opened too, which the person can revert there: all it does to the app. One per app, owned by GUI_App, so it outlives the
 // pane, which a main-window rebuild (a language change) destroys and the panel builds again. The pane and everything in
 // it are hidden from the automation tools. UI thread.
 class AgentActivityPanel
@@ -55,6 +56,10 @@ private:
     // The log changed: the page gets the changes at most ten times a second, and only while the pane is on screen.
     void changed();
     void refresh();
+    // The page gets the settings changes, with `notice`, what a revert has to say, if any.
+    void send_changes(const std::string& notice = {});
+    // Runs change_revert or change_revert_all (`tool`) as the person's pick.
+    void revert(const std::string& tool, const nlohmann::json& args);
     // A log entry as the page shows it: its title, target, source and effects in the UI's language, a screenshot's
     // thumbnail, and no arguments.
     nlohmann::json page_entry(const nlohmann::json& entry);
@@ -67,6 +72,8 @@ private:
     // The page has loaded and holds the log as of this version (0: nothing yet).
     bool                                  m_page_ready = false;
     uint64_t                              m_version    = 0;
+    // The settings changes the page shows are not the log's any more.
+    bool                                  m_changes_stale = false;
     wxTimer                               m_timer;
     std::chrono::steady_clock::time_point m_last_refresh{};
     // A finished entry's files that exist, from its result (Mcp::result_files()), which the page opens by their place in
